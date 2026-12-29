@@ -1,14 +1,15 @@
 use std::{
+    fs,
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::Sender,
         Arc,
     },
     thread,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +55,7 @@ impl FormatPreset {
                 "--merge-output-format",
                 "mp4",
             ],
-            Self::AudioM4a => vec!["-f", "ba[ext=m4a]/ba"],
+            Self::AudioM4a => vec!["-f", "ba[ext=m4a]"],
             Self::AudioMp3 => vec!["-x", "--audio-format", "mp3", "--audio-quality", "0"],
         }
     }
@@ -69,15 +70,17 @@ pub struct DownloadRequest {
 }
 
 impl DownloadRequest {
-    fn args(&self) -> Vec<String> {
+    fn args(&self, paths_dir: &Path) -> Vec<String> {
         let mut args: Vec<String> = vec![
             "--newline".to_owned(),
             "--progress".to_owned(),
             "--no-playlist".to_owned(),
+            "--playlist-items".to_owned(),
+            "1".to_owned(),
             "--color".to_owned(),
             "never".to_owned(),
             "--paths".to_owned(),
-            self.output_dir.to_string_lossy().into_owned(),
+            paths_dir.to_string_lossy().into_owned(),
             "--output".to_owned(),
             "%(title)s.%(ext)s".to_owned(),
         ];
@@ -104,24 +107,33 @@ pub fn start_download(
     cancel: Arc<AtomicBool>,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
-        if let Err(err) = std::fs::create_dir_all(&request.output_dir) {
-            let message = format!("No se pudo crear la carpeta de destino: {err}");
-            let _ = sender.send(WorkerEvent::Log {
-                text: message,
-                is_error: true,
-            });
-            let _ = sender.send(WorkerEvent::Finished {
-                success: false,
-                cancelled: false,
-                message: "No se pudo crear la carpeta de destino.".to_owned(),
-            });
+        if let Err(err) = fs::create_dir_all(&request.output_dir) {
+            send_failure(
+                &sender,
+                format!("No se pudo crear la carpeta de destino: {err}"),
+                "No se pudo crear la carpeta de destino.",
+            );
             return;
         }
 
-        let args = request.args();
+        let staging_dir = match create_staging_dir(&request.output_dir) {
+            Ok(dir) => dir,
+            Err(err) => {
+                send_failure(
+                    &sender,
+                    format!("No se pudo crear la carpeta temporal: {err}"),
+                    "No se pudo preparar la descarga.",
+                );
+                return;
+            }
+        };
+
+        let args = request.args(&staging_dir);
         let mut command = Command::new(&request.program);
         command
             .args(&args)
+            .env("PYTHONIOENCODING", "utf-8")
+            .env("PYTHONUTF8", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -134,51 +146,68 @@ pub fn start_download(
             command.creation_flags(CREATE_NO_WINDOW);
         }
 
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+
+            command.process_group(0);
+        }
+
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(err) => {
-                let _ = sender.send(WorkerEvent::Log {
-                    text: format!(
+                cleanup_staging(&staging_dir, &sender);
+                send_failure(
+                    &sender,
+                    format!(
                         "No se pudo ejecutar yt-dlp ({}): {err}",
                         request.program.display()
                     ),
-                    is_error: true,
-                });
-                let _ = sender.send(WorkerEvent::Finished {
-                    success: false,
-                    cancelled: false,
-                    message: "No se pudo iniciar yt-dlp.".to_owned(),
-                });
+                    "No se pudo iniciar yt-dlp.",
+                );
                 return;
             }
         };
 
+        let staging_display = staging_dir.to_string_lossy().into_owned();
+        let final_display = request.output_dir.to_string_lossy().into_owned();
         let mut readers = Vec::new();
         if let Some(stdout) = child.stdout.take() {
-            readers.push(spawn_reader(stdout, sender.clone(), false));
+            readers.push(spawn_reader(
+                stdout,
+                sender.clone(),
+                staging_display.clone(),
+                final_display.clone(),
+            ));
         }
         if let Some(stderr) = child.stderr.take() {
-            readers.push(spawn_reader(stderr, sender.clone(), true));
+            readers.push(spawn_reader(
+                stderr,
+                sender.clone(),
+                staging_display,
+                final_display,
+            ));
         }
 
         let mut cancelled = false;
         let status = loop {
-            if cancel.load(Ordering::SeqCst) {
-                cancelled = true;
-                let _ = child.kill();
-                break child.wait().ok();
-            }
-
             match child.try_wait() {
                 Ok(Some(status)) => break Some(status),
-                Ok(None) => thread::sleep(Duration::from_millis(50)),
+                Ok(None) => {
+                    if cancel.load(Ordering::SeqCst) {
+                        cancelled = true;
+                        terminate_process_tree(&mut child);
+                        break None;
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
                 Err(err) => {
                     let _ = sender.send(WorkerEvent::Log {
                         text: format!("Error al esperar a yt-dlp: {err}"),
                         is_error: true,
                     });
-                    let _ = child.kill();
-                    break child.wait().ok();
+                    terminate_process_tree(&mut child);
+                    break None;
                 }
             }
         };
@@ -188,6 +217,7 @@ pub fn start_download(
         }
 
         if cancelled {
+            cleanup_staging(&staging_dir, &sender);
             let _ = sender.send(WorkerEvent::Finished {
                 success: false,
                 cancelled: true,
@@ -200,35 +230,197 @@ pub fn start_download(
             .as_ref()
             .map(|value| value.success())
             .unwrap_or(false);
+
         if success {
-            let _ = sender.send(WorkerEvent::Progress(1.0));
-            let _ = sender.send(WorkerEvent::Finished {
-                success: true,
-                cancelled: false,
-                message: "Descarga completada.".to_owned(),
-            });
-        } else {
-            let code = status.and_then(|value| value.code());
-            let suffix = code
-                .map(|value| format!(" (código {value})"))
-                .unwrap_or_default();
+            match move_staged_files(&staging_dir, &request.output_dir, &sender) {
+                Ok(()) => {
+                    cleanup_staging(&staging_dir, &sender);
+                    let _ = sender.send(WorkerEvent::Progress(1.0));
+                    let _ = sender.send(WorkerEvent::Finished {
+                        success: true,
+                        cancelled: false,
+                        message: "Descarga completada.".to_owned(),
+                    });
+                }
+                Err(err) => {
+                    let _ = sender.send(WorkerEvent::Log {
+                        text: format!(
+                            "No se pudieron mover los archivos descargados: {err}. Quedaron en {}",
+                            staging_dir.display()
+                        ),
+                        is_error: true,
+                    });
+                    let _ = sender.send(WorkerEvent::Finished {
+                        success: false,
+                        cancelled: false,
+                        message: "No se pudo guardar el archivo en la carpeta de destino.".to_owned(),
+                    });
+                }
+            }
+            return;
+        }
+
+        cleanup_staging(&staging_dir, &sender);
+        let code = status.and_then(|value| value.code());
+        let suffix = code
+            .map(|value| format!(" (código {value})"))
+            .unwrap_or_default();
+        send_failure(
+            &sender,
+            format!("yt-dlp terminó con errores{suffix}."),
+            "La descarga falló. Revisa el registro.",
+        );
+    })
+}
+
+fn send_failure(sender: &Sender<WorkerEvent>, log_text: String, message: &str) {
+    let _ = sender.send(WorkerEvent::Log {
+        text: log_text,
+        is_error: true,
+    });
+    let _ = sender.send(WorkerEvent::Finished {
+        success: false,
+        cancelled: false,
+        message: message.to_owned(),
+    });
+}
+
+fn create_staging_dir(base: &Path) -> std::io::Result<PathBuf> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let dir = base.join(format!(".ytdlp-gui-tmp-{}-{nanos}", std::process::id()));
+    fs::create_dir(&dir)?;
+    Ok(dir)
+}
+
+fn cleanup_staging(dir: &Path, sender: &Sender<WorkerEvent>) {
+    if let Err(err) = fs::remove_dir_all(dir) {
+        if err.kind() != std::io::ErrorKind::NotFound {
             let _ = sender.send(WorkerEvent::Log {
-                text: format!("yt-dlp terminó con errores{suffix}."),
-                is_error: true,
-            });
-            let _ = sender.send(WorkerEvent::Finished {
-                success: false,
-                cancelled: false,
-                message: "La descarga falló. Revisa el registro.".to_owned(),
+                text: format!("No se pudo limpiar la carpeta temporal {}: {err}", dir.display()),
+                is_error: false,
             });
         }
-    })
+    }
+}
+
+fn move_staged_files(
+    staging: &Path,
+    target: &Path,
+    sender: &Sender<WorkerEvent>,
+) -> std::io::Result<()> {
+    let mut files: Vec<PathBuf> = fs::read_dir(staging)?
+        .filter_map(|entry| entry.ok().map(|item| item.path()))
+        .filter(|path| path.is_file())
+        .collect();
+    files.sort();
+
+    for source in files {
+        let Some(file_name) = source.file_name() else {
+            continue;
+        };
+        let mut destination = target.join(file_name);
+        if destination.exists() {
+            destination = next_available_path(target, &source)?;
+        }
+        move_with_retry(&source, &destination)?;
+        let _ = sender.send(WorkerEvent::Log {
+            text: format!("Archivo guardado en {}", destination.display()),
+            is_error: false,
+        });
+    }
+
+    Ok(())
+}
+
+fn next_available_path(target: &Path, source: &Path) -> std::io::Result<PathBuf> {
+    let stem = source
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("archivo");
+    let extension = source.extension().and_then(|value| value.to_str());
+
+    for index in 2..10_000u32 {
+        let name = match extension {
+            Some(extension) => format!("{stem} ({index}).{extension}"),
+            None => format!("{stem} ({index})"),
+        };
+        let candidate = target.join(name);
+        if !candidate.exists() {
+            return Ok(candidate);
+        }
+    }
+
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "No hay un nombre libre para el archivo",
+    ))
+}
+
+fn move_with_retry(source: &Path, destination: &Path) -> std::io::Result<()> {
+    let mut last_error = None;
+    for attempt in 0..10 {
+        match fs::rename(source, destination) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                last_error = Some(err);
+                if attempt < 9 {
+                    thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
+    }
+
+    Err(last_error.unwrap_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::Other, "No se pudo mover el archivo")
+    }))
+}
+
+fn terminate_process_tree(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let pid = child.id().to_string();
+        let mut command = Command::new("taskkill");
+        command
+            .args(["/PID", pid.as_str(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW);
+        let _ = command.status();
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[cfg(unix)]
+    {
+        let pid = child.id() as libc::pid_t;
+        // SAFETY: the child was started in its own process group, so the
+        // negative pid targets only that group.
+        unsafe {
+            libc::kill(-pid, libc::SIGKILL);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }
 
 fn spawn_reader<R>(
     reader: R,
     sender: Sender<WorkerEvent>,
-    is_error_stream: bool,
+    staging_prefix: String,
+    final_prefix: String,
 ) -> thread::JoinHandle<()>
 where
     R: Read + Send + 'static,
@@ -246,9 +438,12 @@ where
             }
 
             let raw = String::from_utf8_lossy(&buffer);
-            let line = strip_ansi(raw.trim_end_matches(&['\r', '\n'][..]));
+            let mut line = strip_ansi(raw.trim_end_matches(&['\r', '\n'][..]));
             if line.is_empty() {
                 continue;
+            }
+            if !staging_prefix.is_empty() {
+                line = line.replace(&staging_prefix, &final_prefix);
             }
 
             if let Some(progress) = parse_progress(&line) {
@@ -256,7 +451,10 @@ where
                 continue;
             }
 
-            let is_error = is_error_stream || line.starts_with("ERROR:");
+            let trimmed = line.trim_start();
+            let is_error = trimmed.starts_with("ERROR:")
+                || trimmed.starts_with("yt-dlp: error:")
+                || trimmed.starts_with("Traceback");
             let _ = sender.send(WorkerEvent::Log {
                 text: line,
                 is_error,
@@ -371,4 +569,80 @@ pub fn open_folder(path: &Path) -> std::io::Result<()> {
     };
 
     command.spawn().map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn parses_download_progress() {
+        let value = parse_progress("[download]  42.5% of 10.00MiB at 1.00MiB/s").unwrap();
+        assert!((value - 0.425).abs() < 0.001);
+        assert_eq!(parse_progress("[download] Destination: file.webm"), None);
+        assert_eq!(parse_progress("random"), None);
+    }
+
+    #[test]
+    fn strips_ansi_sequences() {
+        assert_eq!(strip_ansi("\u{1b}[31mERROR\u{1b}[0m"), "ERROR");
+    }
+
+    #[test]
+    fn validates_http_urls() {
+        assert!(is_valid_url("https://example.com/video"));
+        assert!(is_valid_url("http://example.com"));
+        assert!(!is_valid_url("ftp://example.com/video"));
+        assert!(!is_valid_url("https://example.com/a b"));
+        assert!(!is_valid_url("https://"));
+    }
+
+    #[test]
+    fn uses_strict_m4a_format() {
+        assert_eq!(FormatPreset::AudioM4a.args(), vec!["-f", "ba[ext=m4a]"]);
+    }
+
+    #[test]
+    fn limits_playlist_and_uses_staging_path() {
+        let request = DownloadRequest {
+            program: PathBuf::from("yt-dlp"),
+            url: "https://example.com/video".to_owned(),
+            output_dir: PathBuf::from("out"),
+            format: FormatPreset::Best,
+        };
+        let args = request.args(Path::new("staging"));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair[0] == "--playlist-items" && pair[1] == "1"));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair[0] == "--paths" && pair[1] == "staging"));
+    }
+
+    #[test]
+    fn moves_staged_files_without_overwriting() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let base = std::env::temp_dir().join(format!(
+            "ytdlp-gui-test-{}-{nanos}",
+            std::process::id()
+        ));
+        let staging = base.join("staging");
+        let target = base.join("target");
+        fs::create_dir_all(&staging).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("Video.webm"), b"existing").unwrap();
+        fs::write(staging.join("Video.webm"), b"new").unwrap();
+
+        let (sender, _receiver) = mpsc::channel();
+        move_staged_files(&staging, &target, &sender).unwrap();
+
+        assert_eq!(fs::read(target.join("Video.webm")).unwrap(), b"existing");
+        assert_eq!(fs::read(target.join("Video (2).webm")).unwrap(), b"new");
+        assert!(!staging.join("Video.webm").exists());
+        fs::remove_dir_all(&base).unwrap();
+    }
 }

@@ -5,5 +5,7 @@
 yt-dlp
 yt-dlp.exe
 yt-dlp*.exe
+/ytdlpgui
+/ytdlpgui.exe
 .DS_Store
 Thumbs.db

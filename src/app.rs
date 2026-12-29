@@ -207,7 +207,10 @@ impl YtDlpApp {
 
     fn fail_before_start(&mut self, message: &str) {
         self.phase = Phase::Error;
+        self.progress = 0.0;
+        self.cancel_requested = false;
         self.status = message.to_owned();
+        self.log.clear();
         self.push_log(message.to_owned(), true);
     }
 

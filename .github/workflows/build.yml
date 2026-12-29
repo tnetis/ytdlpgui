@@ -21,26 +21,27 @@ jobs:
           - name: linux-x86_64
             os: ubuntu-latest
             binary: ytdlpgui
-            ytdlp_url: https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux
+            ytdlp_asset: yt-dlp_linux
             ytdlp_file: yt-dlp
             package_file: ytdlpgui-linux-x86_64.tar.gz
           - name: windows-x86_64
             os: windows-latest
             binary: ytdlpgui.exe
-            ytdlp_url: https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe
+            ytdlp_asset: yt-dlp.exe
             ytdlp_file: yt-dlp.exe
             package_file: ytdlpgui-windows-x86_64.zip
 
     env:
       MATRIX_NAME: ${{ matrix.name }}
       BINARY_NAME: ${{ matrix.binary }}
-      YTDLP_URL: ${{ matrix.ytdlp_url }}
+      YTDLP_BASE_URL: https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12
+      YTDLP_ASSET: ${{ matrix.ytdlp_asset }}
       YTDLP_FILE: ${{ matrix.ytdlp_file }}
       PACKAGE_FILE: ${{ matrix.package_file }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -51,15 +52,24 @@ jobs:
             libxkbcommon-dev libssl-dev
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: "."
 
       - name: Build release
         run: cargo build --release --verbose
+
+      - name: Upload Cargo.lock (temporary)
+        if: matrix.name == 'linux-x86_64'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cargo-lock
+          path: Cargo.lock
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Package (Linux)
         if: runner.os == 'Linux'
@@ -69,7 +79,18 @@ jobs:
           dir="dist/ytdlpgui-${MATRIX_NAME}"
           mkdir -p "$dir"
           cp "target/release/${BINARY_NAME}" "$dir/${BINARY_NAME}"
-          curl -fsSL --retry 3 -o "$dir/${YTDLP_FILE}" "${YTDLP_URL}"
+          curl -fsSL --retry 3 -o "$dir/${YTDLP_FILE}" "${YTDLP_BASE_URL}/${YTDLP_ASSET}"
+          curl -fsSL --retry 3 -o /tmp/SHA2-256SUMS "${YTDLP_BASE_URL}/SHA2-256SUMS"
+          expected="$(awk -v file="${YTDLP_ASSET}" '$2 == file { print $1 }' /tmp/SHA2-256SUMS)"
+          if [ -z "$expected" ]; then
+            echo "No se encontró checksum para ${YTDLP_ASSET}" >&2
+            exit 1
+          fi
+          actual="$(sha256sum "$dir/${YTDLP_FILE}" | awk '{ print $1 }')"
+          if [ "$actual" != "$expected" ]; then
+            echo "Checksum inválido para ${YTDLP_ASSET}: esperado $expected, obtenido $actual" >&2
+            exit 1
+          fi
           chmod +x "$dir/${BINARY_NAME}" "$dir/${YTDLP_FILE}"
           tar -C dist -czf "${PACKAGE_FILE}" "ytdlpgui-${MATRIX_NAME}"
 
@@ -81,11 +102,28 @@ jobs:
           $dir = "dist/ytdlpgui-$env:MATRIX_NAME"
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           Copy-Item "target/release/$env:BINARY_NAME" "$dir/$env:BINARY_NAME"
-          Invoke-WebRequest -Uri $env:YTDLP_URL -OutFile "$dir/$env:YTDLP_FILE"
+
+          $ytdlpPath = "$dir/$env:YTDLP_FILE"
+          $sumsPath = Join-Path $env:RUNNER_TEMP 'SHA2-256SUMS'
+          curl.exe -fsSL --retry 3 -o $ytdlpPath "$env:YTDLP_BASE_URL/$env:YTDLP_ASSET"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fsSL --retry 3 -o $sumsPath "$env:YTDLP_BASE_URL/SHA2-256SUMS"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $line = Get-Content $sumsPath |
+            Where-Object { ($_ -split '\s+')[1] -eq $env:YTDLP_ASSET } |
+            Select-Object -First 1
+          if (-not $line) { throw "No se encontró checksum para $env:YTDLP_ASSET" }
+          $expected = ($line -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $ytdlpPath).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "Checksum inválido para $env:YTDLP_ASSET`: esperado $expected, obtenido $actual"
+          }
+
           Compress-Archive -Path $dir -DestinationPath $env:PACKAGE_FILE -Force
 
       - name: Upload binary artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ytdlpgui-${{ matrix.name }}-binary
           path: dist/ytdlpgui-${{ matrix.name }}/${{ matrix.binary }}
@@ -93,7 +131,7 @@ jobs:
           retention-days: 14
 
       - name: Upload package artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ytdlpgui-${{ matrix.name }}
           path: ${{ matrix.package_file }}
@@ -110,14 +148,19 @@ jobs:
 
     steps:
       - name: Download package artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: ytdlpgui-*-x86_64
           path: release-assets
           merge-multiple: true
 
+      - name: Generate SHA-256 checksums
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS
+
       - name: Create release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: release-assets/*
           generate_release_notes: true

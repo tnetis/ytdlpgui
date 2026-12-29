@@ -1,15 +1,18 @@
 [package]
 name = "ytdlpgui"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.81"
-description = "Interfaz grafica minimalista para yt-dlp"
+description = "Interfaz gráfica minimalista para yt-dlp"
 license = "MIT"
 
 [dependencies]
 eframe = { version = "0.31.1", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
 egui = "0.31.1"
 rfd = { version = "0.15.4", features = ["common-controls-v6"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [profile.release]
 opt-level = "s"
