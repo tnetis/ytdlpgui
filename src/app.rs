@@ -280,7 +280,6 @@ impl YtDlpApp {
                     - LABEL_WIDTH
                     - ui.spacing().item_spacing.x)
                     .max(160.0);
-                let input_width = control_width + ui.spacing().item_spacing.x;
 
                 ui.horizontal(|ui| {
                     form_label(ui, "URL del video");
@@ -288,7 +287,7 @@ impl YtDlpApp {
                         !running,
                         egui::TextEdit::singleline(&mut self.url)
                             .hint_text("https://...")
-                            .desired_width(input_width)
+                            .desired_width(control_width)
                             .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
                             .vertical_align(Align::Center),
                     );
@@ -300,7 +299,7 @@ impl YtDlpApp {
                     ui.add_enabled_ui(!running, |ui| {
                         egui::ComboBox::from_id_salt("format_preset")
                             .selected_text(self.format.label())
-                            .width(input_width)
+                            .width(control_width)
                             .show_ui(ui, |ui| {
                                 for preset in FormatPreset::ALL {
                                     ui.selectable_value(&mut self.format, preset, preset.label());
@@ -324,8 +323,11 @@ impl YtDlpApp {
 
                     let button_width = 120.0;
                     let spacing = ui.spacing().item_spacing.x;
-                    let field_width =
-                        (control_width - button_width * 2.0 - spacing * 2.0).max(120.0);
+                    let field_width = (control_width
+                        - spacing
+                        - button_width * 2.0
+                        - spacing * 2.0)
+                        .max(120.0);
 
                     ui.add_enabled(
                         !running,

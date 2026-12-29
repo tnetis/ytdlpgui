@@ -1,20 +1,20 @@
 # ytdlpgui
 
-Interfaz grafica minimalista en Rust con **eframe + egui** para descargar video y audio con `yt-dlp`. Todo se ejecuta de forma local, sin telemetria.
+Interfaz gráfica minimalista en Rust con **eframe + egui** para descargar video y audio con `yt-dlp`. Todo se ejecuta de forma local, sin telemetría.
 
 ## Controles
 
 - URL del video.
 - Formato: mejor calidad, video hasta 1080p, video hasta 720p, solo audio M4A o solo audio MP3.
-- Carpeta de destino con selector de carpeta y boton para abrirla.
+- Carpeta de destino con selector de carpeta y botón para abrirla.
 - Botones Descargar y Cancelar.
 - Barra de progreso y estado.
-- Registro de salida de `yt-dlp` con exportacion a `.txt`.
-- Los archivos se guardan con el titulo como nombre: `<titulo>.<extension>`.
+- Registro de salida de `yt-dlp` con exportación a `.txt`.
+- Los archivos se guardan con el título como nombre: `<titulo>.<extension>`.
 
 ## Descargar
 
-Los artifacts y releases incluyen `yt-dlp` junto a la aplicacion:
+Los artifacts y releases incluyen `yt-dlp` junto a la aplicación:
 
 - Windows: `ytdlpgui-windows-x86_64.zip`
 - Linux: `ytdlpgui-linux-x86_64.tar.gz`
@@ -26,19 +26,19 @@ Descomprime el paquete y ejecuta `ytdlpgui` o `ytdlpgui.exe`. La app busca `yt-d
 
 ## Formatos y ffmpeg
 
-Los formatos de video que unen pista de video y audio, y la conversion a MP3, usan `ffmpeg`. Si `ffmpeg` no esta instalado, `yt-dlp` mostrara el error en el registro. El audio M4A no requiere conversion.
+Los formatos de video que unen pista de video y audio, y la conversión a MP3, usan `ffmpeg`. Si `ffmpeg` no está instalado, `yt-dlp` mostrará el error en el registro. El audio M4A no requiere conversión.
 
 ## Compilar
 
-El repositorio compila en GitHub Actions (`.github/workflows/build.yml`) en `ubuntu-latest` y `windows-latest`, con cache de Cargo, artifacts y release automatica al subir un tag `v*`.
+El repositorio compila en GitHub Actions (`.github/workflows/build.yml`) en `ubuntu-latest` y `windows-latest`, con caché de Cargo, artifacts y release automática al subir un tag `v*`.
 
-Compilacion local de referencia:
+Compilación local de referencia:
 
 ```bash
 cargo build --release
 ```
 
-En Linux hacen falta las dependencias de desarrollo de X11/Wayland indicadas en el workflow. El backend grafico es `glow` y los dialogos usan `rfd` con `xdg-portal`, sin GTK.
+En Linux hacen falta las dependencias de desarrollo de X11/Wayland indicadas en el workflow. El backend gráfico es `glow` y los diálogos usan `rfd` con `xdg-portal`, sin GTK.
 
 ## Releases
 
