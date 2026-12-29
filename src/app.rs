@@ -214,14 +214,14 @@ impl YtDlpApp {
     fn export_log(&mut self) {
         let Some(path) = rfd::FileDialog::new()
             .set_title("Exportar registro")
-            .set_file_name("ytdlpgui-registro.txt")
+            .set_file_name("ytdlp-gui-registro.txt")
             .add_filter("Archivo de texto", &["txt"])
             .save_file()
         else {
             return;
         };
 
-        let mut content = String::from("ytdlpgui - registro\n\n");
+        let mut content = String::from("ytdlp-gui - registro\n\n");
         for entry in &self.log {
             content.push_str(&entry.text);
             content.push('\n');
@@ -253,7 +253,7 @@ impl YtDlpApp {
 
     fn render_header(&self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("ytdlpgui").size(22.0).color(TEXT));
+            ui.label(RichText::new("ytdlp-gui").size(22.0).color(TEXT));
             if self.ytdlp.is_none() {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
@@ -368,17 +368,19 @@ impl YtDlpApp {
                 ui.separator();
                 ui.add_space(4.0);
 
-                if running {
-                    if accent_button(ui, "Cancelar", !self.cancel_requested).clicked() {
-                        if let Some(cancel) = &self.cancel {
-                            cancel.store(true, Ordering::SeqCst);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if running {
+                        if accent_button(ui, "Cancelar", !self.cancel_requested).clicked() {
+                            if let Some(cancel) = &self.cancel {
+                                cancel.store(true, Ordering::SeqCst);
+                            }
+                            self.cancel_requested = true;
+                            self.status = "Cancelando descarga...".to_owned();
                         }
-                        self.cancel_requested = true;
-                        self.status = "Cancelando descarga...".to_owned();
+                    } else if accent_button(ui, "Descargar", true).clicked() {
+                        self.start_download();
                     }
-                } else if accent_button(ui, "Descargar", true).clicked() {
-                    self.start_download();
-                }
+                });
             });
     }
 

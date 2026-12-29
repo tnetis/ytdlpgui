@@ -1,4 +1,4 @@
-# ytdlpgui
+# ytdlp-gui
 
 Interfaz gráfica minimalista en Rust con **eframe + egui** para descargar video y audio con `yt-dlp`. Todo se ejecuta de forma local, sin telemetría.
 
