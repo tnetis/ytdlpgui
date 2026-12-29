@@ -299,24 +299,11 @@ const PROGRAM_NAMES: &[&str] = &["yt-dlp.exe", "yt-dlp"];
 const PROGRAM_NAMES: &[&str] = &["yt-dlp"];
 
 pub fn find_ytdlp() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("YTDLP_PATH") {
-        let candidate = PathBuf::from(path);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             if let Some(found) = find_in_dir(dir) {
                 return Some(found);
             }
-        }
-    }
-
-    if let Ok(cwd) = std::env::current_dir() {
-        if let Some(found) = find_in_dir(&cwd) {
-            return Some(found);
         }
     }
 

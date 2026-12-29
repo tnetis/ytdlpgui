@@ -20,10 +20,8 @@ Los artifacts y releases incluyen `yt-dlp` junto a la aplicacion:
 
 Descomprime el paquete y ejecuta `ytdlpgui` o `ytdlpgui.exe`. La app busca `yt-dlp` en este orden:
 
-1. Variable de entorno `YTDLP_PATH`.
-2. Misma carpeta que el ejecutable.
-3. Directorio de trabajo actual.
-4. `PATH`.
+1. Misma carpeta que el ejecutable.
+2. Variable de entorno `PATH`.
 
 ## Formatos y ffmpeg
 

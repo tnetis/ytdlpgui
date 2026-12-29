@@ -173,7 +173,7 @@ impl YtDlpApp {
 
         let Some(program) = self.ytdlp.clone() else {
             self.fail_before_start(
-                "No se encontró yt-dlp. Coloca yt-dlp junto a la app o define YTDLP_PATH.",
+                "No se encontró yt-dlp. Coloca yt-dlp junto a la app o instálalo en el PATH.",
             );
             return;
         };
@@ -261,7 +261,7 @@ impl YtDlpApp {
                             .size(12.0)
                             .color(WARN),
                     )
-                    .on_hover_text("Coloca yt-dlp junto a la app o define YTDLP_PATH.");
+                    .on_hover_text("Coloca yt-dlp junto a la app o instálalo en el PATH.");
                 });
             }
         });
