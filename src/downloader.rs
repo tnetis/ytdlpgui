@@ -196,7 +196,10 @@ pub fn start_download(
             return;
         }
 
-        let success = status.map(|value| value.success()).unwrap_or(false);
+        let success = status
+            .as_ref()
+            .map(|value| value.success())
+            .unwrap_or(false);
         if success {
             let _ = sender.send(WorkerEvent::Progress(1.0));
             let _ = sender.send(WorkerEvent::Finished {
