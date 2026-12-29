@@ -93,6 +93,7 @@ impl DownloadRequest {
 #[derive(Debug)]
 pub enum WorkerEvent {
     Log { text: String, is_error: bool },
+    Stage(u32),
     Progress(f32),
     Finished {
         success: bool,
@@ -428,6 +429,7 @@ where
     thread::spawn(move || {
         let mut reader = BufReader::new(reader);
         let mut buffer = Vec::new();
+        let mut stage = 0u32;
 
         loop {
             buffer.clear();
@@ -446,12 +448,20 @@ where
                 line = line.replace(&staging_prefix, &final_prefix);
             }
 
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("[download] Destination:") {
+                stage += 1;
+                let _ = sender.send(WorkerEvent::Stage(stage));
+            }
+
             if let Some(progress) = parse_progress(&line) {
                 let _ = sender.send(WorkerEvent::Progress(progress));
                 continue;
             }
+            if is_progress_without_percentage(&line) {
+                continue;
+            }
 
-            let trimmed = line.trim_start();
             let is_error = trimmed.starts_with("ERROR:")
                 || trimmed.starts_with("yt-dlp: error:")
                 || trimmed.starts_with("Traceback");
@@ -468,6 +478,26 @@ fn parse_progress(line: &str) -> Option<f32> {
     let percent_token = rest.split_whitespace().next()?;
     let percent: f32 = percent_token.strip_suffix('%')?.parse().ok()?;
     Some((percent / 100.0).clamp(0.0, 1.0))
+}
+
+fn is_progress_without_percentage(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("[download]") else {
+        return false;
+    };
+    let rest = rest.trim_start();
+    if rest.starts_with("Destination:") || rest.starts_with("has already been downloaded") {
+        return false;
+    }
+    let first = rest.split_whitespace().next().unwrap_or_default();
+    if first.ends_with('%') {
+        return false;
+    }
+    let starts_with_size = first
+        .chars()
+        .next()
+        .map(|ch| ch.is_ascii_digit() || ch == '~')
+        .unwrap_or(false);
+    starts_with_size && rest.contains(" at ")
 }
 
 fn strip_ansi(input: &str) -> String {
@@ -520,15 +550,39 @@ fn find_in_dir(dir: &Path) -> Option<PathBuf> {
     PROGRAM_NAMES
         .iter()
         .map(|name| dir.join(name))
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| is_executable_file(candidate))
+}
+
+fn is_executable_file(candidate: &Path) -> bool {
+    let Ok(metadata) = candidate.metadata() else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o111 == 0 {
+            return false;
+        }
+    }
+    true
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
 }
 
 pub fn default_output_dir() -> PathBuf {
-    let home = std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from);
+    if let Some(home) = home_dir() {
+        #[cfg(target_os = "linux")]
+        if let Some(downloads) = xdg_download_dir(&home) {
+            return downloads;
+        }
 
-    if let Some(home) = home {
         let downloads = home.join("Downloads");
         if downloads.is_dir() {
             return downloads;
@@ -537,6 +591,106 @@ pub fn default_output_dir() -> PathBuf {
     }
 
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+#[cfg(target_os = "linux")]
+fn xdg_download_dir(home: &Path) -> Option<PathBuf> {
+    if let Some(value) = std::env::var_os("XDG_DOWNLOAD_DIR") {
+        let candidate = PathBuf::from(value);
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+    }
+
+    let config_home = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".config"));
+    let contents = fs::read_to_string(config_home.join("user-dirs.dirs")).ok()?;
+
+    for line in contents.lines() {
+        let line = line.trim();
+        let Some(value) = line.strip_prefix("XDG_DOWNLOAD_DIR=") else {
+            continue;
+        };
+        let value = value.trim().trim_matches('"');
+        let candidate = if value == "$HOME" {
+            home.to_path_buf()
+        } else if let Some(relative) = value.strip_prefix("$HOME/") {
+            home.join(relative)
+        } else {
+            PathBuf::from(value)
+        };
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+    }
+
+    None
+}
+
+pub fn normalize_path_input(input: &str) -> PathBuf {
+    let mut text = input.trim();
+    if text.len() >= 2 {
+        let bytes = text.as_bytes();
+        let quoted_double = bytes.first() == Some(&b'"') && bytes.last() == Some(&b'"');
+        let quoted_single = bytes.first() == Some(&b'\'') && bytes.last() == Some(&b'\'');
+        if quoted_double || quoted_single {
+            text = &text[1..text.len() - 1];
+        }
+    }
+
+    if text == "~" {
+        if let Some(home) = home_dir() {
+            return home;
+        }
+    }
+    if let Some(relative) = text
+        .strip_prefix("~/")
+        .or_else(|| text.strip_prefix("~\\"))
+    {
+        if let Some(home) = home_dir() {
+            return home.join(relative);
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        return PathBuf::from(expand_windows_env(text));
+    }
+
+    #[cfg(not(windows))]
+    {
+        PathBuf::from(text)
+    }
+}
+
+#[cfg(windows)]
+fn expand_windows_env(input: &str) -> String {
+    let mut output = String::with_capacity(input.len());
+    let mut rest = input;
+
+    while let Some(start) = rest.find('%') {
+        output.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('%') else {
+            output.push('%');
+            rest = after;
+            continue;
+        };
+        let name = &after[..end];
+        if !name.is_empty() {
+            if let Some(value) = std::env::var_os(name) {
+                output.push_str(&value.to_string_lossy());
+                rest = &after[end + 1..];
+                continue;
+            }
+        }
+        output.push('%');
+        rest = after;
+    }
+
+    output.push_str(rest);
+    output
 }
 
 pub fn is_valid_url(url: &str) -> bool {
@@ -587,6 +741,58 @@ mod tests {
     #[test]
     fn strips_ansi_sequences() {
         assert_eq!(strip_ansi("\u{1b}[31mERROR\u{1b}[0m"), "ERROR");
+    }
+
+    #[test]
+    fn detects_progress_without_percentage() {
+        assert!(is_progress_without_percentage(
+            "[download]  12.34MiB at  1.23MiB/s ETA 00:10"
+        ));
+        assert!(!is_progress_without_percentage(
+            "[download] Destination: file.webm"
+        ));
+        assert!(!is_progress_without_percentage(
+            "[download]  42.5% of 10MiB at 1MiB/s"
+        ));
+    }
+
+    #[test]
+    fn normalizes_quoted_paths() {
+        assert_eq!(
+            normalize_path_input("  \"C:\\Descargas\"  "),
+            PathBuf::from("C:\\Descargas")
+        );
+        assert_eq!(
+            normalize_path_input("'C:\\Mis Videos'"),
+            PathBuf::from("C:\\Mis Videos")
+        );
+        assert_eq!(
+            normalize_path_input("C:\\Descargas"),
+            PathBuf::from("C:\\Descargas")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_requires_executable_permission() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ytdlp-gui-perm-test-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("yt-dlp");
+        fs::write(&file, b"").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!is_executable_file(&file));
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(is_executable_file(&file));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

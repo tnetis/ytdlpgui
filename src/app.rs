@@ -1,4 +1,5 @@
 use std::{
+    collections::VecDeque,
     fs,
     path::PathBuf,
     sync::{
@@ -13,8 +14,8 @@ use std::{
 use egui::{Align, Color32, CornerRadius, Layout, RichText, Stroke, Vec2};
 
 use crate::downloader::{
-    default_output_dir, find_ytdlp, is_valid_url, open_folder, start_download, DownloadRequest,
-    FormatPreset, WorkerEvent,
+    default_output_dir, find_ytdlp, is_valid_url, normalize_path_input, open_folder,
+    start_download, DownloadRequest, FormatPreset, WorkerEvent,
 };
 
 const BG: Color32 = Color32::from_rgb(15, 17, 21);
@@ -34,6 +35,7 @@ const LOG_TEXT: Color32 = Color32::from_rgb(196, 204, 218);
 const LABEL_WIDTH: f32 = 120.0;
 const CONTROL_HEIGHT: f32 = 32.0;
 const SECTION_SPACE: f32 = 12.0;
+const MAX_LOG_ENTRIES: usize = 1_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -57,7 +59,8 @@ pub struct YtDlpApp {
     phase: Phase,
     status: String,
     progress: f32,
-    log: Vec<LogEntry>,
+    log: VecDeque<LogEntry>,
+    log_truncated: bool,
     receiver: Option<Receiver<WorkerEvent>>,
     worker: Option<JoinHandle<()>>,
     cancel: Option<Arc<AtomicBool>>,
@@ -76,7 +79,8 @@ impl YtDlpApp {
             phase: Phase::Idle,
             status: String::new(),
             progress: 0.0,
-            log: Vec::new(),
+            log: VecDeque::new(),
+            log_truncated: false,
             receiver: None,
             worker: None,
             cancel: None,
@@ -106,6 +110,15 @@ impl YtDlpApp {
         for event in events {
             match event {
                 WorkerEvent::Log { text, is_error } => self.push_log(text, is_error),
+                WorkerEvent::Stage(stage) => {
+                    if self.phase == Phase::Running {
+                        self.status = if stage > 1 {
+                            format!("Descargando (archivo {stage})...")
+                        } else {
+                            "Descargando...".to_owned()
+                        };
+                    }
+                }
                 WorkerEvent::Progress(value) => {
                     if self.phase == Phase::Running {
                         self.progress = value.clamp(0.0, 1.0);
@@ -149,7 +162,11 @@ impl YtDlpApp {
     }
 
     fn push_log(&mut self, text: String, is_error: bool) {
-        self.log.push(LogEntry { text, is_error });
+        if self.log.len() >= MAX_LOG_ENTRIES {
+            self.log.pop_front();
+            self.log_truncated = true;
+        }
+        self.log.push_back(LogEntry { text, is_error });
     }
 
     fn start_download(&mut self) {
@@ -161,9 +178,13 @@ impl YtDlpApp {
             return;
         }
 
-        let folder_text = self.output_dir.trim();
-        if folder_text.is_empty() {
+        let output_dir = normalize_path_input(&self.output_dir);
+        if output_dir.as_os_str().is_empty() {
             self.fail_before_start("Elige una carpeta de destino.");
+            return;
+        }
+        if output_dir.exists() && !output_dir.is_dir() {
+            self.fail_before_start("La ruta de destino no es una carpeta.");
             return;
         }
 
@@ -178,14 +199,16 @@ impl YtDlpApp {
             return;
         };
 
+        self.output_dir = output_dir.to_string_lossy().into_owned();
         let request = DownloadRequest {
             program,
             url,
-            output_dir: PathBuf::from(folder_text),
+            output_dir,
             format: self.format,
         };
 
         self.log.clear();
+        self.log_truncated = false;
         self.progress = 0.0;
         self.phase = Phase::Running;
         self.status = "Descargando...".to_owned();
@@ -211,6 +234,7 @@ impl YtDlpApp {
         self.cancel_requested = false;
         self.status = message.to_owned();
         self.log.clear();
+        self.log_truncated = false;
         self.push_log(message.to_owned(), true);
     }
 
@@ -225,6 +249,11 @@ impl YtDlpApp {
         };
 
         let mut content = String::from("ytdlp-gui - registro\n\n");
+        if self.log_truncated {
+            content.push_str(&format!(
+                "(registro truncado a las últimas {MAX_LOG_ENTRIES} líneas)\n\n"
+            ));
+        }
         for entry in &self.log {
             content.push_str(&entry.text);
             content.push('\n');
@@ -240,8 +269,12 @@ impl YtDlpApp {
     }
 
     fn open_output_folder(&mut self) {
-        let dir = PathBuf::from(self.output_dir.trim());
+        let dir = normalize_path_input(&self.output_dir);
         if dir.as_os_str().is_empty() {
+            return;
+        }
+        if dir.exists() && !dir.is_dir() {
+            self.push_log("La ruta de destino no es una carpeta.".to_owned(), true);
             return;
         }
 
@@ -347,7 +380,7 @@ impl YtDlpApp {
                     );
                     if pick.clicked() {
                         let mut dialog = rfd::FileDialog::new().set_title("Carpeta de destino");
-                        let current = PathBuf::from(self.output_dir.trim());
+                        let current = normalize_path_input(&self.output_dir);
                         if current.is_dir() {
                             dialog = dialog.set_directory(current);
                         }
@@ -446,6 +479,7 @@ impl YtDlpApp {
                     .clicked()
                 {
                     self.log.clear();
+                    self.log_truncated = false;
                 }
 
                 let can_export = !self.log.is_empty();

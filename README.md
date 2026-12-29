@@ -11,10 +11,12 @@ Interfaz gráfica minimalista en Rust con **eframe + egui** para descargar video
 - Barra de progreso y estado.
 - Registro de salida de `yt-dlp` con exportación a `.txt`.
 - Los archivos se guardan con el título como nombre: `<titulo>.<extension>`.
+- Si el archivo ya existe, se guarda como `<titulo> (2).<extension>` sin sobrescribir.
+- Las descargas se preparan en una carpeta temporal y se mueven al destino al completarse.
 
 ## Descargar
 
-Los artifacts y releases incluyen `yt-dlp` junto a la aplicación:
+Los paquetes de los artifacts y las releases incluyen `yt-dlp` junto a la aplicación. Los artifacts `*-binary` contienen solo el ejecutable:
 
 - Windows: `ytdlpgui-windows-x86_64.zip`
 - Linux: `ytdlpgui-linux-x86_64.tar.gz`
@@ -26,16 +28,17 @@ Descomprime el paquete y ejecuta `ytdlpgui` o `ytdlpgui.exe`. La app busca `yt-d
 
 ## Formatos y ffmpeg
 
-Los formatos de video que unen pista de video y audio, y la conversión a MP3, usan `ffmpeg`. Si `ffmpeg` no está instalado, `yt-dlp` mostrará el error en el registro. El audio M4A no requiere conversión.
+Los formatos de video que unen pista de video y audio, y la conversión a MP3, usan `ffmpeg`. Si `ffmpeg` no está instalado, `yt-dlp` mostrará el error en el registro. El audio M4A descarga únicamente una pista M4A disponible y no requiere conversión; si el sitio no ofrece M4A, la descarga falla con el error correspondiente.
 
 ## Compilar
 
-El repositorio compila en GitHub Actions (`.github/workflows/build.yml`) en `ubuntu-latest` y `windows-latest`, con caché de Cargo, artifacts y release automática al subir un tag `v*`. El workflow usa `Cargo.lock` con `--locked`, fija la versión de `yt-dlp` y verifica su SHA-256 antes de empaquetar.
+El repositorio compila en GitHub Actions (`.github/workflows/build.yml`) en `ubuntu-latest` y `windows-latest`, con caché de Cargo, artifacts y release automática al subir un tag `v*`. El workflow usa `Cargo.lock` con `--locked`, ejecuta los tests, fija la versión de `yt-dlp` y verifica su SHA-256 antes de empaquetar.
 
 Compilación local de referencia:
 
 ```bash
-cargo build --release
+cargo build --release --locked
+cargo test --release --locked
 ```
 
 En Linux hacen falta las dependencias de desarrollo de X11/Wayland indicadas en el workflow. El backend gráfico es `glow` y los diálogos usan `rfd` con `xdg-portal`, sin GTK.
@@ -43,11 +46,11 @@ En Linux hacen falta las dependencias de desarrollo de X11/Wayland indicadas en 
 ## Releases
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.3.1
+git push origin v0.3.1
 ```
 
-El workflow publica los paquetes de Windows y Linux en GitHub Releases.
+El workflow publica los paquetes de Windows y Linux y `SHA256SUMS` en GitHub Releases.
 
 ## Estructura
 
@@ -55,6 +58,7 @@ El workflow publica los paquetes de Windows y Linux en GitHub Releases.
 .
 ├── .github/workflows/build.yml
 ├── .gitignore
+├── Cargo.lock
 ├── Cargo.toml
 ├── README.md
 └── src
