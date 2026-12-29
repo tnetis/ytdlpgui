@@ -10,6 +10,7 @@ Interfaz grafica minimalista en Rust con **eframe + egui** para descargar video 
 - Botones Descargar y Cancelar.
 - Barra de progreso y estado.
 - Registro de salida de `yt-dlp` con exportacion a `.txt`.
+- Los archivos se guardan con el titulo como nombre: `<titulo>.<extension>`.
 
 ## Descargar
 

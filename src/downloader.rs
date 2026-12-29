@@ -79,7 +79,7 @@ impl DownloadRequest {
             "--paths".to_owned(),
             self.output_dir.to_string_lossy().into_owned(),
             "--output".to_owned(),
-            "%(title)s [%(id)s].%(ext)s".to_owned(),
+            "%(title)s.%(ext)s".to_owned(),
         ];
         args.extend(self.format.args().into_iter().map(str::to_owned));
         args.push(self.url.clone());
