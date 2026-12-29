@@ -368,19 +368,25 @@ impl YtDlpApp {
                 ui.separator();
                 ui.add_space(4.0);
 
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if running {
-                        if accent_button(ui, "Cancelar", !self.cancel_requested).clicked() {
-                            if let Some(cancel) = &self.cancel {
-                                cancel.store(true, Ordering::SeqCst);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width(), CONTROL_HEIGHT),
+                    Layout::right_to_left(Align::Center),
+                    |ui| {
+                        ui.set_min_height(CONTROL_HEIGHT);
+
+                        if running {
+                            if accent_button(ui, "Cancelar", !self.cancel_requested).clicked() {
+                                if let Some(cancel) = &self.cancel {
+                                    cancel.store(true, Ordering::SeqCst);
+                                }
+                                self.cancel_requested = true;
+                                self.status = "Cancelando descarga...".to_owned();
                             }
-                            self.cancel_requested = true;
-                            self.status = "Cancelando descarga...".to_owned();
+                        } else if accent_button(ui, "Descargar", true).clicked() {
+                            self.start_download();
                         }
-                    } else if accent_button(ui, "Descargar", true).clicked() {
-                        self.start_download();
-                    }
-                });
+                    },
+                );
             });
     }
 
