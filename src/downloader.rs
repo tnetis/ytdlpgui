@@ -210,16 +210,16 @@ pub fn start_download(
         } else {
             let code = status.and_then(|value| value.code());
             let suffix = code
-                .map(|value| format!(" (codigo {value})"))
+                .map(|value| format!(" (código {value})"))
                 .unwrap_or_default();
             let _ = sender.send(WorkerEvent::Log {
-                text: format!("yt-dlp termino con errores{suffix}."),
+                text: format!("yt-dlp terminó con errores{suffix}."),
                 is_error: true,
             });
             let _ = sender.send(WorkerEvent::Finished {
                 success: false,
                 cancelled: false,
-                message: "La descarga fallo. Revisa el registro.".to_owned(),
+                message: "La descarga falló. Revisa el registro.".to_owned(),
             });
         }
     })

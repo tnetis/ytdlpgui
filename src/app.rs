@@ -31,6 +31,10 @@ const SUCCESS: Color32 = Color32::from_rgb(100, 196, 137);
 const WARN: Color32 = Color32::from_rgb(225, 178, 92);
 const LOG_TEXT: Color32 = Color32::from_rgb(196, 204, 218);
 
+const LABEL_WIDTH: f32 = 120.0;
+const CONTROL_HEIGHT: f32 = 32.0;
+const SECTION_SPACE: f32 = 12.0;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Idle,
@@ -70,7 +74,7 @@ impl YtDlpApp {
             output_dir: default_output_dir().to_string_lossy().into_owned(),
             ytdlp: find_ytdlp(),
             phase: Phase::Idle,
-            status: "Listo para descargar.".to_owned(),
+            status: String::new(),
             progress: 0.0,
             log: Vec::new(),
             receiver: None,
@@ -129,7 +133,7 @@ impl YtDlpApp {
 
         if disconnected && self.phase == Phase::Running && !finished {
             self.phase = Phase::Error;
-            self.status = "El proceso termino de forma inesperada.".to_owned();
+            self.status = "La descarga se interrumpió.".to_owned();
             self.push_log(self.status.clone(), true);
             finished = true;
         }
@@ -152,7 +156,7 @@ impl YtDlpApp {
         let url = self.url.trim().to_owned();
         if !is_valid_url(&url) {
             self.fail_before_start(
-                "Escribe una URL valida que empiece con http:// o https://.",
+                "Escribe una URL válida que empiece con http:// o https://.",
             );
             return;
         }
@@ -169,7 +173,7 @@ impl YtDlpApp {
 
         let Some(program) = self.ytdlp.clone() else {
             self.fail_before_start(
-                "No se encontro yt-dlp. Coloca yt-dlp.exe junto a la app o define YTDLP_PATH.",
+                "No se encontró yt-dlp. Coloca yt-dlp junto a la app o define YTDLP_PATH.",
             );
             return;
         };
@@ -184,7 +188,7 @@ impl YtDlpApp {
         self.log.clear();
         self.progress = 0.0;
         self.phase = Phase::Running;
-        self.status = "Iniciando descarga...".to_owned();
+        self.status = "Descargando...".to_owned();
         self.cancel_requested = false;
 
         self.push_log(format!("Carpeta: {}", request.output_dir.display()), false);
@@ -210,7 +214,7 @@ impl YtDlpApp {
     fn export_log(&mut self) {
         let Some(path) = rfd::FileDialog::new()
             .set_title("Exportar registro")
-            .set_file_name("ytdlpgui-log.txt")
+            .set_file_name("ytdlpgui-registro.txt")
             .add_filter("Archivo de texto", &["txt"])
             .save_file()
         else {
@@ -249,20 +253,17 @@ impl YtDlpApp {
 
     fn render_header(&self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("ytdlpgui").size(22.0).strong().color(TEXT));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if let Some(path) = &self.ytdlp {
-                    ui.label(RichText::new("yt-dlp disponible").size(12.0).color(MUTED))
-                        .on_hover_text(path.display().to_string());
-                } else {
+            ui.label(RichText::new("ytdlpgui").size(22.0).color(TEXT));
+            if self.ytdlp.is_none() {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
                         RichText::new("yt-dlp no encontrado")
                             .size(12.0)
                             .color(WARN),
                     )
                     .on_hover_text("Coloca yt-dlp junto a la app o define YTDLP_PATH.");
-                }
-            });
+                });
+            }
         });
     }
 
@@ -271,25 +272,34 @@ impl YtDlpApp {
             .fill(SURFACE)
             .stroke(Stroke::new(1.0, BORDER))
             .corner_radius(CornerRadius::same(8))
-            .inner_margin(egui::Margin::same(14))
+            .inner_margin(egui::Margin::same(16))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
 
-                ui.label(RichText::new("URL del video").size(12.0).color(MUTED));
-                ui.add_enabled(
-                    !running,
-                    egui::TextEdit::singleline(&mut self.url)
-                        .hint_text("https://...")
-                        .desired_width(f32::INFINITY),
-                );
+                let control_width = (ui.available_width()
+                    - LABEL_WIDTH
+                    - ui.spacing().item_spacing.x)
+                    .max(160.0);
 
-                ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Formato").size(12.0).color(MUTED));
+                    form_label(ui, "URL del video");
+                    ui.add_enabled(
+                        !running,
+                        egui::TextEdit::singleline(&mut self.url)
+                            .hint_text("https://...")
+                            .desired_width(control_width)
+                            .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
+                            .vertical_align(Align::Center),
+                    );
+                });
+
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    form_label(ui, "Formato");
                     ui.add_enabled_ui(!running, |ui| {
                         egui::ComboBox::from_id_salt("format_preset")
                             .selected_text(self.format.label())
-                            .width(280.0)
+                            .width(control_width)
                             .show_ui(ui, |ui| {
                                 for preset in FormatPreset::ALL {
                                     ui.selectable_value(&mut self.format, preset, preset.label());
@@ -297,35 +307,37 @@ impl YtDlpApp {
                             });
                     });
                 });
-                ui.label(
-                    RichText::new("Los formatos de video y MP3 requieren ffmpeg.")
-                        .size(11.0)
-                        .color(MUTED),
-                );
+
+                ui.horizontal(|ui| {
+                    ui.add_space(LABEL_WIDTH + ui.spacing().item_spacing.x);
+                    ui.label(
+                        RichText::new("Video y MP3 requieren ffmpeg.")
+                            .size(11.0)
+                            .color(MUTED),
+                    );
+                });
 
                 ui.add_space(4.0);
-                ui.label(
-                    RichText::new("Carpeta de destino")
-                        .size(12.0)
-                        .color(MUTED),
-                );
                 ui.horizontal(|ui| {
-                    let button_width = 116.0;
-                    let field_width = (ui.available_width()
-                        - button_width
-                        - ui.spacing().item_spacing.x)
-                        .max(120.0);
+                    form_label(ui, "Carpeta de destino");
+
+                    let button_width = 120.0;
+                    let spacing = ui.spacing().item_spacing.x;
+                    let field_width =
+                        (control_width - button_width * 2.0 - spacing * 2.0).max(120.0);
 
                     ui.add_enabled(
                         !running,
                         egui::TextEdit::singleline(&mut self.output_dir)
-                            .desired_width(field_width),
+                            .desired_width(field_width)
+                            .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
+                            .vertical_align(Align::Center),
                     );
 
                     let pick = ui.add_enabled(
                         !running,
                         egui::Button::new("Elegir carpeta")
-                            .min_size(Vec2::new(button_width, 30.0)),
+                            .min_size(Vec2::new(button_width, CONTROL_HEIGHT)),
                     );
                     if pick.clicked() {
                         let mut dialog = rfd::FileDialog::new().set_title("Carpeta de destino");
@@ -337,44 +349,37 @@ impl YtDlpApp {
                             self.output_dir = folder.to_string_lossy().into_owned();
                         }
                     }
-                });
 
-                ui.add_space(10.0);
-                ui.separator();
-                ui.add_space(6.0);
-
-                ui.horizontal(|ui| {
-                    if running {
-                        let label = if self.cancel_requested {
-                            "Cancelando..."
-                        } else {
-                            "Cancelar"
-                        };
-                        if accent_button(ui, label, !self.cancel_requested).clicked() {
-                            if let Some(cancel) = &self.cancel {
-                                cancel.store(true, Ordering::SeqCst);
-                            }
-                            self.cancel_requested = true;
-                            self.status = "Cancelando descarga...".to_owned();
-                        }
-                    } else if accent_button(ui, "Descargar", true).clicked() {
-                        self.start_download();
+                    let can_open = !self.output_dir.trim().is_empty();
+                    let open = ui.add_enabled(
+                        can_open,
+                        egui::Button::new("Abrir carpeta")
+                            .min_size(Vec2::new(button_width, CONTROL_HEIGHT)),
+                    );
+                    if open.clicked() {
+                        self.open_output_folder();
                     }
-
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let can_open = !self.output_dir.trim().is_empty();
-                        if ui
-                            .add_enabled(can_open, egui::Button::new("Abrir carpeta"))
-                            .clicked()
-                        {
-                            self.open_output_folder();
-                        }
-                    });
                 });
+
+                ui.add_space(4.0);
+                ui.separator();
+                ui.add_space(4.0);
+
+                if running {
+                    if accent_button(ui, "Cancelar", !self.cancel_requested).clicked() {
+                        if let Some(cancel) = &self.cancel {
+                            cancel.store(true, Ordering::SeqCst);
+                        }
+                        self.cancel_requested = true;
+                        self.status = "Cancelando descarga...".to_owned();
+                    }
+                } else if accent_button(ui, "Descargar", true).clicked() {
+                    self.start_download();
+                }
             });
     }
 
-    fn render_progress(&self, ui: &mut egui::Ui, running: bool) {
+    fn render_progress(&self, ui: &mut egui::Ui) {
         let color = match self.phase {
             Phase::Idle => MUTED,
             Phase::Running => TEXT,
@@ -383,15 +388,31 @@ impl YtDlpApp {
             Phase::Cancelled => WARN,
         };
 
-        ui.label(RichText::new(&self.status).size(13.0).color(color));
+        ui.horizontal(|ui| {
+            if self.status.is_empty() {
+                let _ = ui.allocate_space(Vec2::new(0.0, 18.0));
+            } else {
+                ui.label(RichText::new(&self.status).size(13.0).color(color));
+            }
+
+            if self.phase == Phase::Running && self.progress > 0.0 {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!("{:.0}%", self.progress * 100.0))
+                            .size(12.0)
+                            .color(MUTED),
+                    );
+                });
+            }
+        });
+
         ui.add_space(4.0);
         ui.add(
             egui::ProgressBar::new(self.progress.clamp(0.0, 1.0))
                 .desired_width(ui.available_width())
-                .show_percentage()
-                .animate(running)
+                .desired_height(12.0)
                 .fill(ACCENT)
-                .corner_radius(CornerRadius::same(4)),
+                .corner_radius(CornerRadius::same(0)),
         );
     }
 
@@ -409,7 +430,7 @@ impl YtDlpApp {
 
                 let can_export = !self.log.is_empty();
                 if ui
-                    .add_enabled(can_export, egui::Button::new("Exportar log"))
+                    .add_enabled(can_export, egui::Button::new("Exportar registro"))
                     .clicked()
                 {
                     self.export_log();
@@ -417,14 +438,12 @@ impl YtDlpApp {
             });
         });
 
-        ui.add_space(6.0);
-
-        let inner_height = (ui.available_height() - 24.0).max(90.0);
+        let inner_height = (ui.available_height() - 24.0).max(96.0);
         egui::Frame::NONE
             .fill(LOG_BG)
             .stroke(Stroke::new(1.0, BORDER))
             .corner_radius(CornerRadius::same(8))
-            .inner_margin(egui::Margin::same(10))
+            .inner_margin(egui::Margin::same(12))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.set_min_height(inner_height);
@@ -476,15 +495,15 @@ impl eframe::App for YtDlpApp {
             .frame(
                 egui::Frame::NONE
                     .fill(BG)
-                    .inner_margin(egui::Margin::same(18)),
+                    .inner_margin(egui::Margin::same(20)),
             )
             .show(ctx, |ui| {
                 self.render_header(ui);
-                ui.add_space(14.0);
+                ui.add_space(SECTION_SPACE);
                 self.render_form(ui, running);
-                ui.add_space(14.0);
-                self.render_progress(ui, running);
-                ui.add_space(12.0);
+                ui.add_space(SECTION_SPACE);
+                self.render_progress(ui);
+                ui.add_space(SECTION_SPACE);
                 self.render_log(ui, running);
             });
     }
@@ -518,28 +537,38 @@ fn configure_style(ctx: &egui::Context) {
     visuals.widgets.noninteractive.bg_fill = SURFACE;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, MUTED);
+    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(4);
 
     visuals.widgets.inactive.bg_fill = Color32::from_rgb(34, 37, 44);
     visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(34, 37, 44);
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(4);
 
     visuals.widgets.hovered.bg_fill = Color32::from_rgb(45, 49, 59);
     visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(45, 49, 59);
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(81, 88, 104));
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(4);
 
     visuals.widgets.active.bg_fill = Color32::from_rgb(55, 60, 72);
     visuals.widgets.active.weak_bg_fill = Color32::from_rgb(55, 60, 72);
     visuals.widgets.active.bg_stroke = Stroke::new(1.0, Color32::from_rgb(99, 108, 128));
     visuals.widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
+    visuals.widgets.active.corner_radius = CornerRadius::same(4);
+
+    visuals.widgets.open.bg_fill = Color32::from_rgb(45, 49, 59);
+    visuals.widgets.open.weak_bg_fill = Color32::from_rgb(45, 49, 59);
+    visuals.widgets.open.bg_stroke = Stroke::new(1.0, Color32::from_rgb(81, 88, 104));
+    visuals.widgets.open.fg_stroke = Stroke::new(1.0, TEXT);
+    visuals.widgets.open.corner_radius = CornerRadius::same(4);
 
     ctx.set_visuals(visuals);
 
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = egui::vec2(8.0, 8.0);
     style.spacing.button_padding = egui::vec2(12.0, 6.0);
-    style.spacing.interact_size.y = 30.0;
+    style.spacing.interact_size.y = CONTROL_HEIGHT;
     style.text_styles.insert(
         egui::TextStyle::Body,
         egui::FontId::proportional(14.0),
@@ -554,6 +583,18 @@ fn configure_style(ctx: &egui::Context) {
         .text_styles
         .insert(egui::TextStyle::Monospace, egui::FontId::monospace(12.0));
     ctx.set_style(style);
+}
+
+fn form_label(ui: &mut egui::Ui, text: &str) {
+    ui.allocate_ui_with_layout(
+        Vec2::new(LABEL_WIDTH, CONTROL_HEIGHT),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.set_min_width(LABEL_WIDTH);
+            ui.set_min_height(CONTROL_HEIGHT);
+            ui.label(RichText::new(text).size(12.0).color(MUTED));
+        },
+    );
 }
 
 fn accent_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
@@ -577,9 +618,8 @@ fn accent_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Respons
 
         ui.add_enabled(
             enabled,
-            egui::Button::new(RichText::new(label).color(Color32::WHITE).strong())
-                .min_size(Vec2::new(112.0, 34.0))
-                .corner_radius(CornerRadius::same(6)),
+            egui::Button::new(RichText::new(label).color(Color32::WHITE))
+                .min_size(Vec2::new(112.0, CONTROL_HEIGHT)),
         )
     })
     .inner
