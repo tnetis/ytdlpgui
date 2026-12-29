@@ -60,16 +60,10 @@ jobs:
           workspaces: "."
 
       - name: Build release
-        run: cargo build --release --verbose
+        run: cargo build --release --locked --verbose
 
-      - name: Upload Cargo.lock (temporary)
-        if: matrix.name == 'linux-x86_64'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: cargo-lock
-          path: Cargo.lock
-          if-no-files-found: error
-          retention-days: 1
+      - name: Run tests
+        run: cargo test --release --locked --verbose
 
       - name: Package (Linux)
         if: runner.os == 'Linux'

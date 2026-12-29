@@ -30,7 +30,7 @@ Los formatos de video que unen pista de video y audio, y la conversión a MP3, u
 
 ## Compilar
 
-El repositorio compila en GitHub Actions (`.github/workflows/build.yml`) en `ubuntu-latest` y `windows-latest`, con caché de Cargo, artifacts y release automática al subir un tag `v*`.
+El repositorio compila en GitHub Actions (`.github/workflows/build.yml`) en `ubuntu-latest` y `windows-latest`, con caché de Cargo, artifacts y release automática al subir un tag `v*`. El workflow usa `Cargo.lock` con `--locked`, fija la versión de `yt-dlp` y verifica su SHA-256 antes de empaquetar.
 
 Compilación local de referencia:
 
