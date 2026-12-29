@@ -1,0 +1,123 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-latest
+            binary: ytdlpgui
+            ytdlp_url: https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux
+            ytdlp_file: yt-dlp
+            package_file: ytdlpgui-linux-x86_64.tar.gz
+          - name: windows-x86_64
+            os: windows-latest
+            binary: ytdlpgui.exe
+            ytdlp_url: https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe
+            ytdlp_file: yt-dlp.exe
+            package_file: ytdlpgui-windows-x86_64.zip
+
+    env:
+      MATRIX_NAME: ${{ matrix.name }}
+      BINARY_NAME: ${{ matrix.binary }}
+      YTDLP_URL: ${{ matrix.ytdlp_url }}
+      YTDLP_FILE: ${{ matrix.ytdlp_file }}
+      PACKAGE_FILE: ${{ matrix.package_file }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libssl-dev
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+
+      - name: Build release
+        run: cargo build --release --verbose
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="dist/ytdlpgui-${MATRIX_NAME}"
+          mkdir -p "$dir"
+          cp "target/release/${BINARY_NAME}" "$dir/${BINARY_NAME}"
+          curl -fsSL --retry 3 -o "$dir/${YTDLP_FILE}" "${YTDLP_URL}"
+          chmod +x "$dir/${BINARY_NAME}" "$dir/${YTDLP_FILE}"
+          tar -C dist -czf "${PACKAGE_FILE}" "ytdlpgui-${MATRIX_NAME}"
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $dir = "dist/ytdlpgui-$env:MATRIX_NAME"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item "target/release/$env:BINARY_NAME" "$dir/$env:BINARY_NAME"
+          Invoke-WebRequest -Uri $env:YTDLP_URL -OutFile "$dir/$env:YTDLP_FILE"
+          Compress-Archive -Path $dir -DestinationPath $env:PACKAGE_FILE -Force
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ytdlpgui-${{ matrix.name }}-binary
+          path: dist/ytdlpgui-${{ matrix.name }}/${{ matrix.binary }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ytdlpgui-${{ matrix.name }}
+          path: ${{ matrix.package_file }}
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download package artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ytdlpgui-*-x86_64
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true
