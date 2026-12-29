@@ -280,6 +280,7 @@ impl YtDlpApp {
                     - LABEL_WIDTH
                     - ui.spacing().item_spacing.x)
                     .max(160.0);
+                let input_width = control_width + ui.spacing().item_spacing.x;
 
                 ui.horizontal(|ui| {
                     form_label(ui, "URL del video");
@@ -287,7 +288,7 @@ impl YtDlpApp {
                         !running,
                         egui::TextEdit::singleline(&mut self.url)
                             .hint_text("https://...")
-                            .desired_width(control_width)
+                            .desired_width(input_width)
                             .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
                             .vertical_align(Align::Center),
                     );
@@ -299,7 +300,7 @@ impl YtDlpApp {
                     ui.add_enabled_ui(!running, |ui| {
                         egui::ComboBox::from_id_salt("format_preset")
                             .selected_text(self.format.label())
-                            .width(control_width)
+                            .width(input_width)
                             .show_ui(ui, |ui| {
                                 for preset in FormatPreset::ALL {
                                     ui.selectable_value(&mut self.format, preset, preset.label());
@@ -388,32 +389,38 @@ impl YtDlpApp {
             Phase::Cancelled => WARN,
         };
 
-        ui.horizontal(|ui| {
-            if self.status.is_empty() {
-                let _ = ui.allocate_space(Vec2::new(0.0, 18.0));
-            } else {
-                ui.label(RichText::new(&self.status).size(13.0).color(color));
-            }
+        ui.allocate_ui_with_layout(
+            Vec2::new(ui.available_width(), 18.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.set_min_height(18.0);
 
-            if self.phase == Phase::Running && self.progress > 0.0 {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(format!("{:.0}%", self.progress * 100.0))
-                            .size(12.0)
-                            .color(MUTED),
-                    );
-                });
-            }
-        });
+                if !self.status.is_empty() {
+                    ui.label(RichText::new(&self.status).size(13.0).color(color));
+                }
 
-        ui.add_space(4.0);
-        ui.add(
-            egui::ProgressBar::new(self.progress.clamp(0.0, 1.0))
-                .desired_width(ui.available_width())
-                .desired_height(12.0)
-                .fill(ACCENT)
-                .corner_radius(CornerRadius::same(0)),
+                if self.phase == Phase::Running && self.progress > 0.0 {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("{:.0}%", self.progress * 100.0))
+                                .size(12.0)
+                                .color(MUTED),
+                        );
+                    });
+                }
+            },
         );
+
+        if self.progress > 0.0 || self.phase == Phase::Running {
+            ui.add_space(4.0);
+            ui.add(
+                egui::ProgressBar::new(self.progress.clamp(0.0, 1.0))
+                    .desired_width(ui.available_width())
+                    .desired_height(12.0)
+                    .fill(ACCENT)
+                    .corner_radius(CornerRadius::same(0)),
+            );
+        }
     }
 
     fn render_log(&mut self, ui: &mut egui::Ui, running: bool) {
@@ -501,8 +508,10 @@ impl eframe::App for YtDlpApp {
                 self.render_header(ui);
                 ui.add_space(SECTION_SPACE);
                 self.render_form(ui, running);
-                ui.add_space(SECTION_SPACE);
-                self.render_progress(ui);
+                if self.phase != Phase::Idle {
+                    ui.add_space(SECTION_SPACE);
+                    self.render_progress(ui);
+                }
                 ui.add_space(SECTION_SPACE);
                 self.render_log(ui, running);
             });
