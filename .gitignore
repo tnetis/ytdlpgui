@@ -1,0 +1,9 @@
+/target/
+/dist/
+/package/
+*.log
+yt-dlp
+yt-dlp.exe
+yt-dlp*.exe
+.DS_Store
+Thumbs.db
