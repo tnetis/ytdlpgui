@@ -7,6 +7,7 @@ Interfaz gráfica minimalista en Rust con **eframe + egui** para descargar video
 - URL del video.
 - Formato: mejor calidad, video hasta 1080p, video hasta 720p, solo audio M4A o solo audio MP3.
 - Carpeta de destino con selector de carpeta y botón para abrirla.
+- Menú contextual en los campos de texto: Cortar, Copiar, Pegar y Seleccionar todo (además de `Ctrl+V`).
 - Botones Descargar y Cancelar.
 - Barra de progreso y estado.
 - Registro de salida de `yt-dlp` con exportación a `.txt`.
@@ -46,8 +47,8 @@ En Linux hacen falta las dependencias de desarrollo de X11/Wayland indicadas en 
 ## Releases
 
 ```bash
-git tag v0.3.1
-git push origin v0.3.1
+git tag v0.3.2
+git push origin v0.3.2
 ```
 
 El workflow publica los paquetes de Windows y Linux y `SHA256SUMS` en GitHub Releases.
