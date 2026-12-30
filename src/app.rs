@@ -319,13 +319,12 @@ impl YtDlpApp {
 
                 ui.horizontal(|ui| {
                     form_label(ui, "URL del video");
-                    ui.add_enabled(
+                    text_field_with_menu(
+                        ui,
+                        &mut self.url,
+                        "https://...",
+                        control_width,
                         !running,
-                        egui::TextEdit::singleline(&mut self.url)
-                            .hint_text("https://...")
-                            .desired_width(control_width)
-                            .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
-                            .vertical_align(Align::Center),
                     );
                 });
 
@@ -365,12 +364,12 @@ impl YtDlpApp {
                         - spacing * 2.0)
                         .max(120.0);
 
-                    ui.add_enabled(
+                    text_field_with_menu(
+                        ui,
+                        &mut self.output_dir,
+                        "",
+                        field_width,
                         !running,
-                        egui::TextEdit::singleline(&mut self.output_dir)
-                            .desired_width(field_width)
-                            .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
-                            .vertical_align(Align::Center),
                     );
 
                     let pick = ui.add_enabled(
@@ -639,6 +638,151 @@ fn configure_style(ctx: &egui::Context) {
         .text_styles
         .insert(egui::TextStyle::Monospace, egui::FontId::monospace(12.0));
     ctx.set_style(style);
+}
+
+fn text_field_with_menu(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    hint: &str,
+    desired_width: f32,
+    enabled: bool,
+) -> egui::Response {
+    let output = ui
+        .add_enabled_ui(enabled, |ui| {
+            egui::TextEdit::singleline(text)
+                .hint_text(hint)
+                .desired_width(desired_width)
+                .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
+                .vertical_align(Align::Center)
+                .show(ui)
+        })
+        .inner;
+
+    let egui::text_edit::TextEditOutput {
+        response,
+        mut state,
+        cursor_range,
+        ..
+    } = output;
+
+    if enabled {
+        let field_id = response.id;
+        let char_count = text.chars().count();
+        let selected_text = cursor_range
+            .filter(|range| !range.is_empty())
+            .map(|range| range.slice_str(text).to_owned());
+        let sorted_range = cursor_range.map(|range| range.as_sorted_char_range());
+        let cursor_position = cursor_range.map(|range| range.primary.ccursor.index);
+
+        response.context_menu(|ui| {
+            let has_selection = selected_text.is_some();
+
+            if ui
+                .add_enabled(has_selection, egui::Button::new("Cortar"))
+                .clicked()
+            {
+                if let (Some(selected), Some(range)) = (&selected_text, sorted_range.clone()) {
+                    ui.ctx().copy_text(selected.clone());
+                    let new_cursor = replace_char_range(text, range.start, range.end, "");
+                    set_field_cursor(ui, &mut state, field_id, new_cursor);
+                }
+                ui.close_menu();
+            }
+
+            if ui
+                .add_enabled(has_selection, egui::Button::new("Copiar"))
+                .clicked()
+            {
+                if let Some(selected) = &selected_text {
+                    ui.ctx().copy_text(selected.clone());
+                }
+                ui.close_menu();
+            }
+
+            let paste_text = read_clipboard_text()
+                .map(|value| sanitize_pasted_text(&value))
+                .filter(|value| !value.is_empty());
+
+            if ui
+                .add_enabled(paste_text.is_some(), egui::Button::new("Pegar"))
+                .clicked()
+            {
+                if let Some(pasted) = &paste_text {
+                    let pasted_chars = pasted.chars().count();
+                    let (start, end) = match sorted_range {
+                        Some(range) if !range.is_empty() => (range.start, range.end),
+                        Some(range) => (range.end.min(char_count), range.end.min(char_count)),
+                        None => (0, char_count),
+                    };
+                    let new_cursor_end = replace_char_range(text, start, end, pasted);
+                    let cursor = if cursor_position.is_some() {
+                        new_cursor_end
+                    } else {
+                        pasted_chars
+                    };
+                    set_field_cursor(ui, &mut state, field_id, cursor);
+                }
+                ui.close_menu();
+            }
+
+            if ui.button("Seleccionar todo").clicked() {
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(0),
+                        egui::text::CCursor::new(char_count),
+                    )));
+                state.store(ui.ctx(), field_id);
+                ui.memory_mut(|memory| memory.request_focus(field_id));
+                ui.close_menu();
+            }
+        });
+    }
+
+    response
+}
+
+fn set_field_cursor(
+    ui: &egui::Ui,
+    state: &mut egui::text_edit::TextEditState,
+    field_id: egui::Id,
+    cursor: usize,
+) {
+    state
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::one(
+            egui::text::CCursor::new(cursor),
+        )));
+    state.store(ui.ctx(), field_id);
+    ui.memory_mut(|memory| memory.request_focus(field_id));
+}
+
+fn read_clipboard_text() -> Option<String> {
+    let mut clipboard = arboard::Clipboard::new().ok()?;
+    clipboard.get_text().ok()
+}
+
+fn sanitize_pasted_text(input: &str) -> String {
+    input
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("")
+        .trim()
+        .to_owned()
+}
+
+fn replace_char_range(text: &mut String, start: usize, end: usize, replacement: &str) -> usize {
+    let start_byte = byte_index_for_char(text, start);
+    let end_byte = byte_index_for_char(text, end);
+    text.replace_range(start_byte..end_byte, replacement);
+    start + replacement.chars().count()
+}
+
+fn byte_index_for_char(text: &str, char_index: usize) -> usize {
+    text.char_indices()
+        .nth(char_index)
+        .map(|(byte_index, _)| byte_index)
+        .unwrap_or(text.len())
 }
 
 fn form_label(ui: &mut egui::Ui, text: &str) {
