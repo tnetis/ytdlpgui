@@ -2,6 +2,8 @@
 
 Interfaz gráfica minimalista en Rust con **eframe + egui** para descargar video y audio con `yt-dlp`. Todo se ejecuta de forma local, sin telemetría.
 
+La interfaz usa la fuente **Inter** (Regular y Medium, incrustadas en el binario) para texto proporcional y **Hack** para el registro monoespaciado. La licencia OFL de Inter está en `assets/fonts/LICENSE.txt`.
+
 ## Controles
 
 - URL del video.
@@ -47,8 +49,8 @@ En Linux hacen falta las dependencias de desarrollo de X11/Wayland indicadas en 
 ## Releases
 
 ```bash
-git tag v0.3.3
-git push origin v0.3.3
+git tag v0.3.4
+git push origin v0.3.4
 ```
 
 El workflow publica los paquetes de Windows y Linux y `SHA256SUMS` en GitHub Releases.
@@ -59,6 +61,7 @@ El workflow publica los paquetes de Windows y Linux y `SHA256SUMS` en GitHub Rel
 .
 ├── .github/workflows/build.yml
 ├── .gitignore
+├── assets/fonts
 ├── Cargo.lock
 ├── Cargo.toml
 ├── README.md

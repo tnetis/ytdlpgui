@@ -292,7 +292,7 @@ impl YtDlpApp {
 
     fn render_header(&self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("ytdlp-gui").size(22.0).color(TEXT));
+            ui.label(RichText::new("ytdlp-gui").font(medium_font(22.0)).color(TEXT));
             if self.ytdlp.is_none() {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
@@ -581,6 +581,7 @@ impl eframe::App for YtDlpApp {
 }
 
 fn configure_style(ctx: &egui::Context) {
+    configure_fonts(ctx);
     ctx.set_theme(egui::Theme::Dark);
 
     let mut visuals = egui::Visuals::dark();
@@ -641,6 +642,50 @@ fn configure_style(ctx: &egui::Context) {
         .text_styles
         .insert(egui::TextStyle::Monospace, egui::FontId::monospace(12.0));
     ctx.set_style(style);
+}
+
+fn configure_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+
+    fonts.font_data.insert(
+        "inter-regular".to_owned(),
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+            "../assets/fonts/Inter-Regular.ttf"
+        ))),
+    );
+    fonts.font_data.insert(
+        "inter-medium".to_owned(),
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+            "../assets/fonts/Inter-Medium.ttf"
+        ))),
+    );
+
+    fonts.families.insert(
+        egui::FontFamily::Proportional,
+        vec![
+            "inter-regular".to_owned(),
+            "NotoEmoji-Regular".to_owned(),
+            "emoji-icon-font".to_owned(),
+        ],
+    );
+    fonts.families.insert(
+        egui::FontFamily::Name("Inter Medium".into()),
+        vec![
+            "inter-medium".to_owned(),
+            "inter-regular".to_owned(),
+            "NotoEmoji-Regular".to_owned(),
+            "emoji-icon-font".to_owned(),
+        ],
+    );
+
+    ctx.set_fonts(fonts);
+}
+
+fn medium_font(size: f32) -> egui::FontId {
+    egui::FontId::new(
+        size,
+        egui::FontFamily::Name("Inter Medium".into()),
+    )
 }
 
 fn text_field_with_menu(
@@ -821,8 +866,12 @@ fn accent_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Respons
 
         ui.add_enabled(
             enabled,
-            egui::Button::new(RichText::new(label).color(ACCENT_TEXT))
-                .min_size(Vec2::new(112.0, CONTROL_HEIGHT)),
+            egui::Button::new(
+                RichText::new(label)
+                    .font(medium_font(14.0))
+                    .color(ACCENT_TEXT),
+            )
+            .min_size(Vec2::new(112.0, CONTROL_HEIGHT)),
         )
     })
     .inner
