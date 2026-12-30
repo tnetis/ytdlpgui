@@ -24,9 +24,10 @@ const LOG_BG: Color32 = Color32::from_rgb(10, 12, 15);
 const BORDER: Color32 = Color32::from_rgb(44, 49, 59);
 const TEXT: Color32 = Color32::from_rgb(232, 235, 242);
 const MUTED: Color32 = Color32::from_rgb(138, 147, 164);
-const ACCENT: Color32 = Color32::from_rgb(55, 125, 245);
-const ACCENT_HOVER: Color32 = Color32::from_rgb(74, 141, 255);
-const ACCENT_ACTIVE: Color32 = Color32::from_rgb(43, 108, 220);
+const ACCENT: Color32 = Color32::from_rgb(180, 227, 86);
+const ACCENT_HOVER: Color32 = Color32::from_rgb(196, 237, 112);
+const ACCENT_ACTIVE: Color32 = Color32::from_rgb(164, 210, 72);
+const ACCENT_TEXT: Color32 = Color32::from_rgb(16, 24, 8);
 const ERROR: Color32 = Color32::from_rgb(238, 112, 112);
 const SUCCESS: Color32 = Color32::from_rgb(100, 196, 137);
 const WARN: Color32 = Color32::from_rgb(225, 178, 92);
@@ -804,21 +805,21 @@ fn accent_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Respons
         visuals.widgets.inactive.bg_fill = ACCENT;
         visuals.widgets.inactive.weak_bg_fill = ACCENT;
         visuals.widgets.inactive.bg_stroke = Stroke::NONE;
-        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, ACCENT_TEXT);
 
         visuals.widgets.hovered.bg_fill = ACCENT_HOVER;
         visuals.widgets.hovered.weak_bg_fill = ACCENT_HOVER;
         visuals.widgets.hovered.bg_stroke = Stroke::NONE;
-        visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+        visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, ACCENT_TEXT);
 
         visuals.widgets.active.bg_fill = ACCENT_ACTIVE;
         visuals.widgets.active.weak_bg_fill = ACCENT_ACTIVE;
         visuals.widgets.active.bg_stroke = Stroke::NONE;
-        visuals.widgets.active.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+        visuals.widgets.active.fg_stroke = Stroke::new(1.0, ACCENT_TEXT);
 
         ui.add_enabled(
             enabled,
-            egui::Button::new(RichText::new(label).color(Color32::WHITE))
+            egui::Button::new(RichText::new(label).color(ACCENT_TEXT))
                 .min_size(Vec2::new(112.0, CONTROL_HEIGHT)),
         )
     })
