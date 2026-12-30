@@ -660,7 +660,7 @@ fn text_field_with_menu(
 
     let egui::text_edit::TextEditOutput {
         response,
-        mut state,
+        state,
         cursor_range,
         ..
     } = output;
@@ -684,7 +684,7 @@ fn text_field_with_menu(
                 if let (Some(selected), Some(range)) = (&selected_text, sorted_range.clone()) {
                     ui.ctx().copy_text(selected.clone());
                     let new_cursor = replace_char_range(text, range.start, range.end, "");
-                    set_field_cursor(ui, &mut state, field_id, new_cursor);
+                    set_field_cursor(ui, &state, field_id, new_cursor);
                 }
                 ui.close_menu();
             }
@@ -720,19 +720,18 @@ fn text_field_with_menu(
                     } else {
                         pasted_chars
                     };
-                    set_field_cursor(ui, &mut state, field_id, cursor);
+                    set_field_cursor(ui, &state, field_id, cursor);
                 }
                 ui.close_menu();
             }
 
             if ui.button("Seleccionar todo").clicked() {
-                state
-                    .cursor
-                    .set_char_range(Some(egui::text::CCursorRange::two(
-                        egui::text::CCursor::new(0),
-                        egui::text::CCursor::new(char_count),
-                    )));
-                state.store(ui.ctx(), field_id);
+                let mut updated = state.clone();
+                updated.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                    egui::text::CCursor::new(0),
+                    egui::text::CCursor::new(char_count),
+                )));
+                updated.store(ui.ctx(), field_id);
                 ui.memory_mut(|memory| memory.request_focus(field_id));
                 ui.close_menu();
             }
@@ -744,16 +743,17 @@ fn text_field_with_menu(
 
 fn set_field_cursor(
     ui: &egui::Ui,
-    state: &mut egui::text_edit::TextEditState,
+    state: &egui::text_edit::TextEditState,
     field_id: egui::Id,
     cursor: usize,
 ) {
-    state
+    let mut updated = state.clone();
+    updated
         .cursor
         .set_char_range(Some(egui::text::CCursorRange::one(
             egui::text::CCursor::new(cursor),
         )));
-    state.store(ui.ctx(), field_id);
+    updated.store(ui.ctx(), field_id);
     ui.memory_mut(|memory| memory.request_focus(field_id));
 }
 
