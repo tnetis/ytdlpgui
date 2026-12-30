@@ -36,6 +36,8 @@ const LOG_TEXT: Color32 = Color32::from_rgb(196, 204, 218);
 const LABEL_WIDTH: f32 = 120.0;
 const CONTROL_HEIGHT: f32 = 32.0;
 const SECTION_SPACE: f32 = 12.0;
+const LABEL_FONT_SIZE: f32 = 13.0;
+const HINT_FONT_SIZE: f32 = 12.0;
 const MAX_LOG_ENTRIES: usize = 1_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -348,7 +350,7 @@ impl YtDlpApp {
                     ui.add_space(LABEL_WIDTH + ui.spacing().item_spacing.x);
                     ui.label(
                         RichText::new("Video y MP3 requieren ffmpeg.")
-                            .size(11.0)
+                            .size(HINT_FONT_SIZE)
                             .color(MUTED),
                     );
                 });
@@ -793,7 +795,7 @@ fn form_label(ui: &mut egui::Ui, text: &str) {
         |ui| {
             ui.set_min_width(LABEL_WIDTH);
             ui.set_min_height(CONTROL_HEIGHT);
-            ui.label(RichText::new(text).size(12.0).color(MUTED));
+            ui.label(RichText::new(text).size(LABEL_FONT_SIZE).color(MUTED));
         },
     );
 }
