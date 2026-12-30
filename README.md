@@ -49,8 +49,8 @@ En Linux hacen falta las dependencias de desarrollo de X11/Wayland indicadas en 
 ## Releases
 
 ```bash
-git tag v0.3.4
-git push origin v0.3.4
+git tag v0.3.5
+git push origin v0.3.5
 ```
 
 El workflow publica los paquetes de Windows y Linux y `SHA256SUMS` en GitHub Releases.

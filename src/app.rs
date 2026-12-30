@@ -28,6 +28,7 @@ const ACCENT: Color32 = Color32::from_rgb(180, 227, 86);
 const ACCENT_HOVER: Color32 = Color32::from_rgb(196, 237, 112);
 const ACCENT_ACTIVE: Color32 = Color32::from_rgb(164, 210, 72);
 const ACCENT_TEXT: Color32 = Color32::from_rgb(16, 24, 8);
+const PLACEHOLDER_HINT_COLOR: Color32 = Color32::from_rgb(163, 177, 203);
 const ERROR: Color32 = Color32::from_rgb(238, 112, 112);
 const SUCCESS: Color32 = Color32::from_rgb(100, 196, 137);
 const WARN: Color32 = Color32::from_rgb(225, 178, 92);
@@ -696,13 +697,22 @@ fn text_field_with_menu(
     enabled: bool,
 ) -> egui::Response {
     let output = ui
-        .add_enabled_ui(enabled, |ui| {
-            egui::TextEdit::singleline(text)
-                .hint_text(hint)
-                .desired_width(desired_width)
-                .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
-                .vertical_align(Align::Center)
-                .show(ui)
+        .scope(|ui| {
+            if text.is_empty() && !hint.is_empty() {
+                // egui calculates weak_text_color() by blending this color halfway
+                // with the background, which yields a dimmer placeholder.
+                ui.visuals_mut().override_text_color = Some(PLACEHOLDER_HINT_COLOR);
+            }
+
+            ui.add_enabled_ui(enabled, |ui| {
+                egui::TextEdit::singleline(text)
+                    .hint_text(hint)
+                    .desired_width(desired_width)
+                    .min_size(Vec2::new(0.0, CONTROL_HEIGHT))
+                    .vertical_align(Align::Center)
+                    .show(ui)
+            })
+            .inner
         })
         .inner;
 
