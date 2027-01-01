@@ -2,6 +2,8 @@
 
 Interfaz gráfica minimalista en Rust con **eframe + egui** para descargar video y audio con `yt-dlp`. Todo se ejecuta de forma local, sin telemetría.
 
+Consulta las mejoras planificadas en [`ROADMAP.md`](ROADMAP.md).
+
 La interfaz usa la fuente **Inter** (Regular y Medium, incrustadas en el binario) para texto proporcional y **Hack** para el registro monoespaciado. La licencia OFL de Inter está en `assets/fonts/LICENSE.txt`.
 
 ## Controles
