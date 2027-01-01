@@ -21,6 +21,14 @@ Prioridades:
 
 Esfuerzo estimado: **S** (menos de 1 día), **M** (1 a 3 días), **L** (más de 3 días).
 
+Completado:
+
+- [x] **A2** Progreso real para playlists (`Elemento N/M`, velocidad, ETA y barra total aproximada).
+- [x] **A4** Rango de playlist (`1-10`, `1,3,5`, vacío = todas).
+- [x] **A8** Cookies desde navegador o archivo `cookies.txt`.
+- [x] **A9** Persistencia de ajustes y tamaño de ventana.
+- [x] **E1** Eliminados los artifacts `ytdlpgui-*-binary`; solo se publican paquetes completos.
+
 ---
 
 ## 1. Agregar
@@ -28,14 +36,10 @@ Esfuerzo estimado: **S** (menos de 1 día), **M** (1 a 3 días), **L** (más de 
 | Prioridad | Esfuerzo | Función | Problema que resuelve | Propuesta |
 |---|---|---|---|---|
 | P0 | S | Detección de `ffmpeg` | El usuario elige un formato y solo descubre que falta `ffmpeg` cuando falla la descarga | Comprobar `ffmpeg` en la carpeta del ejecutable y en `PATH`. Mostrar estado y desactivar o marcar los formatos que lo necesitan. Permitir elegir una ruta manual de `ffmpeg` |
-| P0 | S | Progreso real para playlists | La barra actual es por archivo y se reinicia en cada elemento; no se sabe cuántos videos faltan | Mostrar `Elemento 2/15`, progreso total aproximado, velocidad y ETA. Parsear `--print before_dl` y `--progress-template` |
 | P0 | S | Finalizar con Enter / Ctrl+Enter | Hay que mover el ratón hasta el botón para iniciar la descarga | Iniciar con `Enter` en el campo URL y `Ctrl+Enter` desde cualquier campo. Mantener clic en Descargar |
-| P1 | S | Rango de playlist | Activar “playlist completa” descarga siempre todo, aunque el usuario quiera solo una parte | Añadir campos opcionales de rango: desde/hasta, por ejemplo `1-10`, o “máximo N elementos” |
 | P1 | S | Historial de descargas | Al cerrar la app se pierde lo descargado y no se puede reintentar ni abrir el archivo | Guardar historial local con URL, título, carpeta, formato, estado y fecha. Botones para abrir archivo/carpeta y reintentar fallos |
-| P1 | S | Auto-detectar URL de playlist | El usuario tiene que activar manualmente la casilla si pega una lista | Detectar `list=` o `/playlist` y sugerir activar “Descargar playlist completa” con un aviso, sin activarlo a la fuerza |
+| P1 | S | Auto-detectar URL de playlist | El usuario tiene que activar manualmente la casilla si pega una lista | Detectar `list=` o `/playlist` y sugerir activar “Descargar completa” con un aviso, sin activarlo a la fuerza |
 | P1 | M | Cola de descargas | Solo se puede descargar una cosa a la vez y hay que esperar | Cola secuencial con estado por elemento, pausar/reanudar, cancelar solo el actual y reintentar fallidos |
-| P1 | M | Cookies para contenido privado o con restricción de edad | Algunos videos fallan con “Sign in to confirm your age” o requieren sesión | Opción avanzada para `--cookies-from-browser` (Firefox, Chrome, Edge) o archivo `cookies.txt`. Aviso claro de privacidad y sin guardar credenciales |
-| P1 | M | Persistencia de ajustes | Carpeta, formato, playlist, tamaño de ventana y preferencias se reinician en cada apertura | Guardar configuración local en el directorio de configuración del usuario: carpeta, formato, playlist, opciones avanzadas, geometría de ventana y ruta de `yt-dlp`/`ffmpeg` |
 | P1 | M | Actualizar `yt-dlp` desde la app | La versión está fijada en el workflow y se queda obsoleta cuando cambian los sitios | Mostrar versión actual y botón “Actualizar yt-dlp”: descargar release oficial, verificar SHA-256, reemplazar de forma atómica y mostrar fecha de versión |
 | P2 | S | Abrir archivo o carpeta al terminar | El botón “Abrir carpeta” está siempre disponible, pero no hay acceso directo al último archivo descargado | Botón “Abrir archivo” tras completar una descarga individual; “Abrir carpeta” tras playlist |
 | P2 | M | Formatos personalizados | Los presets actuales cubren lo básico, pero no permiten contenedor, códecs, bitrate ni subtítulos | Sección “Avanzado” plegable: formato `-f`, contenedor, calidad de audio, subtítulos, miniatura, metadatos y capítulos |
@@ -76,8 +80,7 @@ Esfuerzo estimado: **S** (menos de 1 día), **M** (1 a 3 días), **L** (más de 
 
 | Prioridad | Esfuerzo | Acción | Motivo |
 |---|---|---|---|
-| P1 | S | Eliminar los artifacts `ytdlpgui-*-binary` si no se van a usar | No incluyen `yt-dlp`; un usuario puede descargarlos y recibir “yt-dlp no encontrado”. Publicar solo paquetes completos reduce confusión |
-| P1 | S | Quitar la casilla “Descargar playlist completa” de la vista principal cuando aún no hay URL | Solo mostrarla o destacarla cuando la URL parezca playlist o el usuario abra “Opciones” |
+| P1 | S | Quitar la casilla “Descargar completa” de la vista principal cuando aún no hay URL | Solo mostrarla o destacarla cuando la URL parezca playlist o el usuario abra “Opciones” |
 | P1 | S | Simplificar el texto de ayuda de formatos | Reemplazar la línea fija por un tooltip corto junto al selector y un indicador de estado de `ffmpeg` |
 | P2 | S | Mover “Limpiar” y “Exportar registro” a un menú “Más” solo si la cabecera se satura | Reduce ruido visual; mantener Exportar registro visible si se usa con frecuencia |
 | P2 | S | Evitar líneas vacías decorativas en el registro exportado | El registro debe ser fácil de pegar en un reporte; conservar solo separadores útiles |
@@ -90,12 +93,13 @@ Esfuerzo estimado: **S** (menos de 1 día), **M** (1 a 3 días), **L** (más de 
 
 ### Fase 1: pulido de uso diario (P0 y P1 rápidos)
 
+- [x] Progreso `Elemento N/M` y progreso total en playlists.
+- [x] Rango de playlist.
+- [x] Cookies desde navegador o `cookies.txt`.
+- [x] Persistencia de ajustes y última carpeta.
+- [x] Eliminar artifacts `*-binary`.
 - [ ] Detección de `ffmpeg` y aviso dinámico.
 - [ ] Validación de URL en vivo y Enter/Ctrl+Enter para descargar.
-- [ ] Progreso `Elemento N/M` y progreso total en playlists.
-- [ ] Rango de playlist (`desde`/`hasta` o máximo N).
-- [ ] Cookies desde navegador o `cookies.txt`.
-- [ ] Persistencia de ajustes y última carpeta.
 - [ ] Mensajes de error traducidos y resumen final de la descarga.
 - [ ] Etiqueta “URL del video o playlist” y estados por elemento.
 

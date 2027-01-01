@@ -2,8 +2,10 @@
 
 mod app;
 mod downloader;
+mod settings;
 
 use app::YtDlpApp;
+use settings::AppSettings;
 
 fn main() {
     if let Err(err) = run() {
@@ -13,11 +15,14 @@ fn main() {
 }
 
 fn run() -> eframe::Result {
+    let settings = AppSettings::load();
+    let window_size = settings.window_size().unwrap_or([780.0, 740.0]);
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("ytdlp-gui")
-            .with_inner_size([780.0, 700.0])
-            .with_min_inner_size([640.0, 560.0]),
+            .with_inner_size(window_size)
+            .with_min_inner_size([640.0, 640.0]),
         renderer: eframe::Renderer::Glow,
         centered: true,
         ..Default::default()
@@ -26,7 +31,7 @@ fn run() -> eframe::Result {
     eframe::run_native(
         "ytdlp-gui",
         options,
-        Box::new(|cc| Ok(Box::new(YtDlpApp::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(YtDlpApp::new(cc, settings)))),
     )
 }
 

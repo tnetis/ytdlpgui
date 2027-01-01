@@ -40,6 +40,27 @@ impl FormatPreset {
         }
     }
 
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Best => "best",
+            Self::Video1080 => "1080",
+            Self::Video720 => "720",
+            Self::AudioM4a => "m4a",
+            Self::AudioMp3 => "mp3",
+        }
+    }
+
+    pub fn from_id(value: &str) -> Option<Self> {
+        match value {
+            "best" => Some(Self::Best),
+            "1080" => Some(Self::Video1080),
+            "720" => Some(Self::Video720),
+            "m4a" => Some(Self::AudioM4a),
+            "mp3" => Some(Self::AudioMp3),
+            _ => None,
+        }
+    }
+
     pub fn args(self) -> Vec<&'static str> {
         match self {
             Self::Best => vec!["-f", "bv*+ba/b"],
@@ -61,6 +82,90 @@ impl FormatPreset {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CookiesSource {
+    None,
+    Chrome,
+    Edge,
+    Firefox,
+    Brave,
+    Opera,
+    Vivaldi,
+    Chromium,
+    File,
+}
+
+impl CookiesSource {
+    pub const ALL: [Self; 9] = [
+        Self::None,
+        Self::Chrome,
+        Self::Edge,
+        Self::Firefox,
+        Self::Brave,
+        Self::Opera,
+        Self::Vivaldi,
+        Self::Chromium,
+        Self::File,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "No usar",
+            Self::Chrome => "Chrome",
+            Self::Edge => "Edge",
+            Self::Firefox => "Firefox",
+            Self::Brave => "Brave",
+            Self::Opera => "Opera",
+            Self::Vivaldi => "Vivaldi",
+            Self::Chromium => "Chromium",
+            Self::File => "Archivo cookies.txt",
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Chrome => "chrome",
+            Self::Edge => "edge",
+            Self::Firefox => "firefox",
+            Self::Brave => "brave",
+            Self::Opera => "opera",
+            Self::Vivaldi => "vivaldi",
+            Self::Chromium => "chromium",
+            Self::File => "file",
+        }
+    }
+
+    pub fn from_id(value: &str) -> Option<Self> {
+        match value {
+            "none" => Some(Self::None),
+            "chrome" => Some(Self::Chrome),
+            "edge" => Some(Self::Edge),
+            "firefox" => Some(Self::Firefox),
+            "brave" => Some(Self::Brave),
+            "opera" => Some(Self::Opera),
+            "vivaldi" => Some(Self::Vivaldi),
+            "chromium" => Some(Self::Chromium),
+            "file" => Some(Self::File),
+            _ => None,
+        }
+    }
+}
+
+pub fn normalize_playlist_range(input: &str) -> Result<Option<String>, ()> {
+    let compact: String = input.chars().filter(|ch| !ch.is_whitespace()).collect();
+    if compact.is_empty() {
+        return Ok(None);
+    }
+    let valid_chars = compact
+        .chars()
+        .all(|ch| ch.is_ascii_digit() || matches!(ch, ',' | '-' | ':'));
+    if !valid_chars || !compact.chars().any(|ch| ch.is_ascii_digit()) {
+        return Err(());
+    }
+    Ok(Some(compact))
+}
+
 #[derive(Debug)]
 pub struct DownloadRequest {
     pub program: PathBuf,
@@ -68,6 +173,9 @@ pub struct DownloadRequest {
     pub output_dir: PathBuf,
     pub format: FormatPreset,
     pub playlist: bool,
+    pub playlist_range: Option<String>,
+    pub cookies_source: CookiesSource,
+    pub cookies_file: Option<PathBuf>,
 }
 
 impl DownloadRequest {
@@ -81,10 +189,28 @@ impl DownloadRequest {
 
         if self.playlist {
             args.push("--yes-playlist".to_owned());
+            if let Some(range) = &self.playlist_range {
+                args.push("--playlist-items".to_owned());
+                args.push(range.clone());
+            }
         } else {
             args.push("--no-playlist".to_owned());
             args.push("--playlist-items".to_owned());
             args.push("1".to_owned());
+        }
+
+        match self.cookies_source {
+            CookiesSource::None => {}
+            CookiesSource::File => {
+                if let Some(file) = &self.cookies_file {
+                    args.push("--cookies".to_owned());
+                    args.push(file.to_string_lossy().into_owned());
+                }
+            }
+            browser => {
+                args.push("--cookies-from-browser".to_owned());
+                args.push(browser.id().to_owned());
+            }
         }
 
         args.extend([
@@ -92,6 +218,8 @@ impl DownloadRequest {
             paths_dir.to_string_lossy().into_owned(),
             "--output".to_owned(),
             "%(title)s.%(ext)s".to_owned(),
+            "--print".to_owned(),
+            "before_dl:__YTDLP_ITEM__%(playlist_index)s|%(playlist_count)s".to_owned(),
         ]);
         args.extend(self.format.args().into_iter().map(str::to_owned));
         args.push(self.url.clone());
@@ -103,7 +231,12 @@ impl DownloadRequest {
 pub enum WorkerEvent {
     Log { text: String, is_error: bool },
     Stage(u32),
-    Progress(f32),
+    PlaylistItem { index: u32, total: u32 },
+    Progress {
+        fraction: f32,
+        speed: Option<String>,
+        eta: Option<String>,
+    },
     Finished {
         success: bool,
         cancelled: bool,
@@ -245,7 +378,11 @@ pub fn start_download(
             match move_staged_files(&staging_dir, &request.output_dir, &sender) {
                 Ok(()) => {
                     cleanup_staging(&staging_dir, &sender);
-                    let _ = sender.send(WorkerEvent::Progress(1.0));
+                    let _ = sender.send(WorkerEvent::Progress {
+                        fraction: 1.0,
+                        speed: None,
+                        eta: None,
+                    });
                     let _ = sender.send(WorkerEvent::Finished {
                         success: true,
                         cancelled: false,
@@ -463,8 +600,19 @@ where
                 let _ = sender.send(WorkerEvent::Stage(stage));
             }
 
+            if let Some(rest) = line.strip_prefix("__YTDLP_ITEM__") {
+                if let Some((index, total)) = parse_playlist_item_marker(rest) {
+                    let _ = sender.send(WorkerEvent::PlaylistItem { index, total });
+                }
+                continue;
+            }
+
             if let Some(progress) = parse_progress(&line) {
-                let _ = sender.send(WorkerEvent::Progress(progress));
+                let _ = sender.send(WorkerEvent::Progress {
+                    fraction: progress.fraction,
+                    speed: progress.speed,
+                    eta: progress.eta,
+                });
                 continue;
             }
             if is_progress_without_percentage(&line) {
@@ -482,11 +630,53 @@ where
     })
 }
 
-fn parse_progress(line: &str) -> Option<f32> {
+struct ProgressInfo {
+    fraction: f32,
+    speed: Option<String>,
+    eta: Option<String>,
+}
+
+fn parse_progress(line: &str) -> Option<ProgressInfo> {
     let rest = line.strip_prefix("[download]")?.trim_start();
-    let percent_token = rest.split_whitespace().next()?;
+    let mut tokens = rest.split_whitespace();
+    let percent_token = tokens.next()?;
     let percent: f32 = percent_token.strip_suffix('%')?.parse().ok()?;
-    Some((percent / 100.0).clamp(0.0, 1.0))
+    let tokens: Vec<&str> = tokens.collect();
+    let mut speed = None;
+    let mut eta = None;
+
+    for (index, token) in tokens.iter().enumerate() {
+        if *token == "at" {
+            if let Some(value) = tokens.get(index + 1) {
+                if *value != "Unknown" && value.ends_with("/s") {
+                    speed = Some((*value).to_owned());
+                }
+            }
+        } else if *token == "ETA" {
+            if let Some(value) = tokens.get(index + 1) {
+                if *value != "Unknown" && !value.contains("Unknown") {
+                    eta = Some(format!("ETA {value}"));
+                }
+            }
+        }
+    }
+
+    Some(ProgressInfo {
+        fraction: (percent / 100.0).clamp(0.0, 1.0),
+        speed,
+        eta,
+    })
+}
+
+fn parse_playlist_item_marker(rest: &str) -> Option<(u32, u32)> {
+    let (index, total) = rest.trim().split_once('|')?;
+    let index = index.trim().parse::<u32>().ok()?;
+    let total = total.trim().parse::<u32>().ok()?;
+    if index > 0 && total > 0 {
+        Some((index, total))
+    } else {
+        None
+    }
 }
 
 fn is_progress_without_percentage(line: &str) -> bool {
@@ -741,10 +931,34 @@ mod tests {
 
     #[test]
     fn parses_download_progress() {
-        let value = parse_progress("[download]  42.5% of 10.00MiB at 1.00MiB/s").unwrap();
-        assert!((value - 0.425).abs() < 0.001);
+        let value = parse_progress("[download]  42.5% of 10.00MiB at 1.00MiB/s ETA 00:10").unwrap();
+        assert!((value.fraction - 0.425).abs() < 0.001);
+        assert_eq!(value.speed.as_deref(), Some("1.00MiB/s"));
+        assert_eq!(value.eta.as_deref(), Some("ETA 00:10"));
         assert_eq!(parse_progress("[download] Destination: file.webm"), None);
         assert_eq!(parse_progress("random"), None);
+    }
+
+    #[test]
+    fn parses_playlist_item_marker() {
+        assert_eq!(parse_playlist_item_marker("2|15"), Some((2, 15)));
+        assert_eq!(parse_playlist_item_marker("NA|NA"), None);
+        assert_eq!(parse_playlist_item_marker("0|10"), None);
+    }
+
+    #[test]
+    fn validates_playlist_range() {
+        assert_eq!(normalize_playlist_range("  ").unwrap(), None);
+        assert_eq!(
+            normalize_playlist_range(" 1 - 10 ").unwrap(),
+            Some("1-10".to_owned())
+        );
+        assert_eq!(
+            normalize_playlist_range("1,3,5").unwrap(),
+            Some("1,3,5".to_owned())
+        );
+        assert!(normalize_playlist_range("1;rm -rf").is_err());
+        assert!(normalize_playlist_range("abc").is_err());
     }
 
     #[test]
@@ -826,6 +1040,9 @@ mod tests {
             output_dir: PathBuf::from("out"),
             format: FormatPreset::Best,
             playlist: false,
+            playlist_range: None,
+            cookies_source: CookiesSource::None,
+            cookies_file: None,
         };
         let args = request.args(Path::new("staging"));
         assert!(args.iter().any(|arg| arg == "--no-playlist"));
@@ -845,11 +1062,37 @@ mod tests {
             output_dir: PathBuf::from("out"),
             format: FormatPreset::Best,
             playlist: true,
+            playlist_range: Some("2-5".to_owned()),
+            cookies_source: CookiesSource::Chrome,
+            cookies_file: None,
         };
         let args = request.args(Path::new("staging"));
         assert!(args.iter().any(|arg| arg == "--yes-playlist"));
         assert!(!args.iter().any(|arg| arg == "--no-playlist"));
-        assert!(!args.iter().any(|arg| arg == "--playlist-items"));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair[0] == "--playlist-items" && pair[1] == "2-5"));
+        assert!(args.windows(2).any(|pair| {
+            pair[0] == "--cookies-from-browser" && pair[1] == "chrome"
+        }));
+    }
+
+    #[test]
+    fn file_cookies_use_cookie_file_argument() {
+        let request = DownloadRequest {
+            program: PathBuf::from("yt-dlp"),
+            url: "https://example.com/video".to_owned(),
+            output_dir: PathBuf::from("out"),
+            format: FormatPreset::Best,
+            playlist: false,
+            playlist_range: None,
+            cookies_source: CookiesSource::File,
+            cookies_file: Some(PathBuf::from("cookies.txt")),
+        };
+        let args = request.args(Path::new("staging"));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair[0] == "--cookies" && pair[1] == "cookies.txt"));
     }
 
     #[test]

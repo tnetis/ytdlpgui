@@ -116,14 +116,6 @@ jobs:
 
           Compress-Archive -Path $dir -DestinationPath $env:PACKAGE_FILE -Force
 
-      - name: Upload binary artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: ytdlpgui-${{ matrix.name }}-binary
-          path: dist/ytdlpgui-${{ matrix.name }}/${{ matrix.binary }}
-          if-no-files-found: error
-          retention-days: 14
-
       - name: Upload package artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

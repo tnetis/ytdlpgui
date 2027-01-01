@@ -14,9 +14,10 @@ use std::{
 use egui::{Align, Color32, CornerRadius, Layout, RichText, Stroke, Vec2};
 
 use crate::downloader::{
-    default_output_dir, find_ytdlp, is_valid_url, normalize_path_input, open_folder,
-    start_download, DownloadRequest, FormatPreset, WorkerEvent,
+    default_output_dir, find_ytdlp, is_valid_url, normalize_path_input, normalize_playlist_range,
+    open_folder, start_download, CookiesSource, DownloadRequest, FormatPreset, WorkerEvent,
 };
+use crate::settings::AppSettings;
 
 const BG: Color32 = Color32::from_rgb(15, 17, 21);
 const SURFACE: Color32 = Color32::from_rgb(22, 25, 30);
@@ -59,39 +60,75 @@ pub struct YtDlpApp {
     url: String,
     format: FormatPreset,
     playlist_mode: bool,
+    playlist_range: String,
+    cookies_source: CookiesSource,
+    cookies_file: String,
     output_dir: String,
     ytdlp: Option<PathBuf>,
     phase: Phase,
     status: String,
     progress: f32,
+    overall_progress: f32,
+    playlist_item: Option<u32>,
+    playlist_total: Option<u32>,
+    speed: Option<String>,
+    eta: Option<String>,
     log: VecDeque<LogEntry>,
     log_truncated: bool,
     receiver: Option<Receiver<WorkerEvent>>,
     worker: Option<JoinHandle<()>>,
     cancel: Option<Arc<AtomicBool>>,
     cancel_requested: bool,
+    last_window_size: Option<[f32; 2]>,
 }
 
 impl YtDlpApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, settings: AppSettings) -> Self {
         configure_style(&cc.egui_ctx);
+        let output_dir = settings
+            .output_dir
+            .filter(|dir| !dir.trim().is_empty())
+            .unwrap_or_else(|| default_output_dir().to_string_lossy().into_owned());
 
         Self {
             url: String::new(),
-            format: FormatPreset::Best,
-            playlist_mode: false,
-            output_dir: default_output_dir().to_string_lossy().into_owned(),
+            format: settings.format,
+            playlist_mode: settings.playlist_mode,
+            playlist_range: settings.playlist_range,
+            cookies_source: settings.cookies_source,
+            cookies_file: settings.cookies_file,
+            output_dir,
             ytdlp: find_ytdlp(),
             phase: Phase::Idle,
             status: String::new(),
             progress: 0.0,
+            overall_progress: 0.0,
+            playlist_item: None,
+            playlist_total: None,
+            speed: None,
+            eta: None,
             log: VecDeque::new(),
             log_truncated: false,
             receiver: None,
             worker: None,
             cancel: None,
             cancel_requested: false,
+            last_window_size: settings.window_size(),
         }
+    }
+
+    fn save_settings(&self) {
+        AppSettings {
+            output_dir: Some(self.output_dir.clone()),
+            format: self.format,
+            playlist_mode: self.playlist_mode,
+            playlist_range: self.playlist_range.clone(),
+            cookies_source: self.cookies_source,
+            cookies_file: self.cookies_file.clone(),
+            window_width: self.last_window_size.map(|size| size[0]),
+            window_height: self.last_window_size.map(|size| size[1]),
+        }
+        .save();
     }
 
     fn poll_events(&mut self) {
@@ -117,7 +154,7 @@ impl YtDlpApp {
             match event {
                 WorkerEvent::Log { text, is_error } => self.push_log(text, is_error),
                 WorkerEvent::Stage(stage) => {
-                    if self.phase == Phase::Running {
+                    if self.phase == Phase::Running && self.playlist_total.is_none() {
                         self.status = if stage > 1 {
                             format!("Descargando (archivo {stage})...")
                         } else {
@@ -125,9 +162,39 @@ impl YtDlpApp {
                         };
                     }
                 }
-                WorkerEvent::Progress(value) => {
+                WorkerEvent::PlaylistItem { index, total } => {
+                    if self.phase == Phase::Running && self.playlist_mode {
+                        self.playlist_item = Some(index);
+                        self.playlist_total = Some(total);
+                        self.status = format!("Descargando (elemento {index} de {total})...");
+                        if total > 0 {
+                            let base = (index.saturating_sub(1) as f32) / (total as f32);
+                            self.overall_progress = self.overall_progress.max(base);
+                        }
+                    }
+                }
+                WorkerEvent::Progress {
+                    fraction,
+                    speed,
+                    eta,
+                } => {
                     if self.phase == Phase::Running {
-                        self.progress = value.clamp(0.0, 1.0);
+                        self.progress = fraction.clamp(0.0, 1.0);
+                        self.speed = speed;
+                        self.eta = eta;
+                        if self.playlist_mode {
+                            if let (Some(index), Some(total)) =
+                                (self.playlist_item, self.playlist_total)
+                            {
+                                if total > 0 {
+                                    let overall = ((index.saturating_sub(1) as f32
+                                        + self.progress)
+                                        / total as f32)
+                                        .clamp(0.0, 1.0);
+                                    self.overall_progress = self.overall_progress.max(overall);
+                                }
+                            }
+                        }
                     }
                 }
                 WorkerEvent::Finished {
@@ -136,9 +203,14 @@ impl YtDlpApp {
                     message,
                 } => {
                     finished = true;
+                    self.speed = None;
+                    self.eta = None;
                     if success {
                         self.phase = Phase::Success;
                         self.progress = 1.0;
+                        if self.playlist_mode && self.playlist_total.is_some() {
+                            self.overall_progress = 1.0;
+                        }
                         self.push_log(message.clone(), false);
                     } else if cancelled {
                         self.phase = Phase::Cancelled;
@@ -184,6 +256,32 @@ impl YtDlpApp {
             return;
         }
 
+        let playlist_range = if self.playlist_mode {
+            match normalize_playlist_range(&self.playlist_range) {
+                Ok(range) => range,
+                Err(()) => {
+                    self.fail_before_start(
+                        "Rango de playlist inválido. Usa por ejemplo 1-10 o 1,3,5.",
+                    );
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+
+        let cookies_file = if self.cookies_source == CookiesSource::File {
+            let path = normalize_path_input(&self.cookies_file);
+            if path.as_os_str().is_empty() || !path.is_file() {
+                self.fail_before_start("Elige un archivo cookies.txt válido.");
+                return;
+            }
+            self.cookies_file = path.to_string_lossy().into_owned();
+            Some(path)
+        } else {
+            None
+        };
+
         let output_dir = normalize_path_input(&self.output_dir);
         if output_dir.as_os_str().is_empty() {
             self.fail_before_start("Elige una carpeta de destino.");
@@ -212,28 +310,40 @@ impl YtDlpApp {
             output_dir,
             format: self.format,
             playlist: self.playlist_mode,
+            playlist_range,
+            cookies_source: self.cookies_source,
+            cookies_file,
         };
 
         self.log.clear();
         self.log_truncated = false;
         self.progress = 0.0;
+        self.overall_progress = 0.0;
+        self.playlist_item = None;
+        self.playlist_total = None;
+        self.speed = None;
+        self.eta = None;
         self.phase = Phase::Running;
         self.status = "Descargando...".to_owned();
         self.cancel_requested = false;
 
         self.push_log(format!("Carpeta: {}", request.output_dir.display()), false);
         self.push_log(format!("Formato: {}", request.format.label()), false);
-        self.push_log(
-            format!(
-                "Playlist: {}",
-                if request.playlist {
-                    "completa"
-                } else {
-                    "solo un video"
-                }
-            ),
-            false,
-        );
+        let playlist_description = if request.playlist {
+            match &request.playlist_range {
+                Some(range) => format!("completa (rango {range})"),
+                None => "completa".to_owned(),
+            }
+        } else {
+            "solo un video".to_owned()
+        };
+        self.push_log(format!("Playlist: {playlist_description}"), false);
+        if request.cookies_source != CookiesSource::None {
+            self.push_log(
+                format!("Cookies: {}", request.cookies_source.label()),
+                false,
+            );
+        }
         self.push_log(format!("URL: {}", request.url), false);
         self.push_log(String::new(), false);
 
@@ -244,11 +354,17 @@ impl YtDlpApp {
         self.cancel = Some(cancel);
         self.receiver = Some(receiver);
         self.worker = Some(worker);
+        self.save_settings();
     }
 
     fn fail_before_start(&mut self, message: &str) {
         self.phase = Phase::Error;
         self.progress = 0.0;
+        self.overall_progress = 0.0;
+        self.playlist_item = None;
+        self.playlist_total = None;
+        self.speed = None;
+        self.eta = None;
         self.cancel_requested = false;
         self.status = message.to_owned();
         self.log.clear();
@@ -371,14 +487,79 @@ impl YtDlpApp {
                 });
 
                 ui.horizontal(|ui| {
-                    ui.add_space(LABEL_WIDTH + ui.spacing().item_spacing.x);
-                    let checkbox = egui::Checkbox::new(
-                        &mut self.playlist_mode,
-                        RichText::new("Descargar playlist completa").size(13.0).color(TEXT),
-                    );
-                    ui.add_enabled(!running, checkbox).on_hover_text(
-                        "Si la URL pertenece a una lista, descarga todos sus videos.",
-                    );
+                    form_label(ui, "Playlist");
+                    ui.add_enabled(
+                        !running,
+                        egui::Checkbox::new(
+                            &mut self.playlist_mode,
+                            RichText::new("Descargar completa").size(13.0).color(TEXT),
+                        ),
+                    )
+                    .on_hover_text("Si la URL pertenece a una lista, descarga todos sus videos.");
+                    ui.label(RichText::new("Rango").size(LABEL_FONT_SIZE).color(MUTED));
+                    text_field_with_menu(
+                        ui,
+                        &mut self.playlist_range,
+                        "1-10, 1,3,5",
+                        160.0,
+                        !running && self.playlist_mode,
+                    )
+                    .on_hover_text("Opcional. Vacío descarga toda la playlist.");
+                });
+
+                ui.horizontal(|ui| {
+                    form_label(ui, "Cookies");
+                    ui.add_enabled_ui(!running, |ui| {
+                        egui::ComboBox::from_id_salt("cookies_source")
+                            .selected_text(self.cookies_source.label())
+                            .width(180.0)
+                            .show_ui(ui, |ui| {
+                                for source in CookiesSource::ALL {
+                                    ui.selectable_value(
+                                        &mut self.cookies_source,
+                                        source,
+                                        source.label(),
+                                    );
+                                }
+                            });
+                    });
+
+                    if self.cookies_source == CookiesSource::File {
+                        let pick = ui.add_enabled(
+                            !running,
+                            egui::Button::new("Elegir archivo")
+                                .min_size(Vec2::new(120.0, CONTROL_HEIGHT)),
+                        );
+                        if pick.clicked() {
+                            let mut dialog = rfd::FileDialog::new()
+                                .set_title("Archivo de cookies")
+                                .add_filter("Cookies", &["txt"]);
+                            let current = normalize_path_input(&self.cookies_file);
+                            if let Some(parent) = current.parent() {
+                                if parent.is_dir() {
+                                    dialog = dialog.set_directory(parent);
+                                }
+                            }
+                            if let Some(file) = dialog.pick_file() {
+                                self.cookies_file = file.to_string_lossy().into_owned();
+                            }
+                        }
+                        let file_name = if self.cookies_file.trim().is_empty() {
+                            "Sin archivo".to_owned()
+                        } else {
+                            normalize_path_input(&self.cookies_file)
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| self.cookies_file.clone())
+                        };
+                        let file_color = if self.cookies_file.trim().is_empty() {
+                            MUTED
+                        } else {
+                            TEXT
+                        };
+                        ui.label(RichText::new(file_name).size(12.0).color(file_color))
+                            .on_hover_text(self.cookies_file.clone());
+                    }
                 });
 
                 ui.add_space(4.0);
@@ -485,12 +666,66 @@ impl YtDlpApp {
             },
         );
 
+        if self.phase == Phase::Running {
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), 16.0),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.set_min_height(16.0);
+                    if let Some(speed) = &self.speed {
+                        ui.label(RichText::new(speed).size(12.0).color(MUTED));
+                    }
+                    if let Some(eta) = &self.eta {
+                        ui.label(RichText::new(eta).size(12.0).color(MUTED));
+                    }
+                },
+            );
+        }
+
         if self.progress > 0.0 || self.phase == Phase::Running {
             ui.add_space(4.0);
             ui.add(
                 egui::ProgressBar::new(self.progress.clamp(0.0, 1.0))
                     .desired_width(ui.available_width())
                     .desired_height(12.0)
+                    .fill(ACCENT)
+                    .corner_radius(CornerRadius::same(0)),
+            );
+        }
+
+        if self.playlist_mode && self.playlist_total.unwrap_or(0) > 1 {
+            let total = self.playlist_total.unwrap_or(0);
+            let overall = if self.phase == Phase::Success {
+                1.0
+            } else {
+                self.overall_progress.clamp(0.0, 1.0)
+            };
+            ui.add_space(8.0);
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), 16.0),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.set_min_height(16.0);
+                    let label = if let Some(index) = self.playlist_item {
+                        format!("Total playlist ({index} de {total})")
+                    } else {
+                        format!("Total playlist ({total} elementos)")
+                    };
+                    ui.label(RichText::new(label).size(12.0).color(MUTED));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("{:.0}%", overall * 100.0))
+                                .size(12.0)
+                                .color(MUTED),
+                        );
+                    });
+                },
+            );
+            ui.add_space(4.0);
+            ui.add(
+                egui::ProgressBar::new(overall)
+                    .desired_width(ui.available_width())
+                    .desired_height(6.0)
                     .fill(ACCENT)
                     .corner_radius(CornerRadius::same(0)),
             );
@@ -567,6 +802,12 @@ impl eframe::App for YtDlpApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_events();
 
+        if let Some(rect) = ctx.input(|input| input.viewport().inner_rect) {
+            if rect.width() >= 100.0 && rect.height() >= 100.0 {
+                self.last_window_size = Some([rect.width(), rect.height()]);
+            }
+        }
+
         if self.phase == Phase::Running {
             ctx.request_repaint_after(Duration::from_millis(80));
         }
@@ -593,6 +834,7 @@ impl eframe::App for YtDlpApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.save_settings();
         if let Some(cancel) = &self.cancel {
             cancel.store(true, Ordering::SeqCst);
         }

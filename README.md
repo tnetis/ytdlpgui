@@ -9,20 +9,22 @@ La interfaz usa la fuente **Inter** (Regular y Medium, incrustadas en el binario
 ## Controles
 
 - URL del video o playlist.
-- Opción **Descargar playlist completa**; si está desactivada solo se descarga un video.
+- Opción **Descargar completa**; si está desactivada solo se descarga un video. El campo **Rango** acepta valores como `1-10` o `1,3,5` (vacío descarga toda la playlist).
+- **Cookies**: se puede leer la sesión de Chrome, Edge, Firefox, Brave, Opera, Vivaldi o Chromium, o elegir un archivo `cookies.txt`.
 - Formato: mejor calidad, video hasta 1080p, video hasta 720p, solo audio M4A o solo audio MP3.
 - Carpeta de destino con selector de carpeta y botón para abrirla.
 - Menú contextual en los campos de texto: Cortar, Copiar, Pegar y Seleccionar todo (además de `Ctrl+V`).
 - Botones Descargar y Cancelar.
-- Barra de progreso y estado.
+- Barra de progreso y estado, con velocidad, ETA, elemento actual/total y progreso total aproximado en playlists.
 - Registro de salida de `yt-dlp` con exportación a `.txt`.
+- Los ajustes (carpeta, formato, playlist, rango, cookies y tamaño de ventana) se guardan al cerrar y se restauran al abrir.
 - Los archivos se guardan con el título como nombre: `<titulo>.<extension>`.
 - Si el archivo ya existe, se guarda como `<titulo> (2).<extension>` sin sobrescribir.
 - Las descargas se preparan en una carpeta temporal y se mueven al destino al completarse.
 
 ## Descargar
 
-Los paquetes de los artifacts y las releases incluyen `yt-dlp` junto a la aplicación. Los artifacts `*-binary` contienen solo el ejecutable:
+Los artifacts y las releases contienen paquetes completos con `yt-dlp` incluido. Ya no se publican artifacts de solo binario, para evitar ejecutables sin `yt-dlp`:
 
 - Windows: `ytdlpgui-windows-x86_64.zip`
 - Linux: `ytdlpgui-linux-x86_64.tar.gz`
@@ -52,8 +54,8 @@ En Linux hacen falta las dependencias de desarrollo de X11/Wayland indicadas en 
 ## Releases
 
 ```bash
-git tag v0.3.6
-git push origin v0.3.6
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
 El workflow publica los paquetes de Windows y Linux y `SHA256SUMS` en GitHub Releases.
