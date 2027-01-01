@@ -18,6 +18,7 @@ La interfaz usa la fuente **Inter** (Regular y Medium, incrustadas en el binario
 - Barra de progreso y estado, con velocidad, ETA, elemento actual/total y progreso total aproximado en playlists.
 - Registro de salida de `yt-dlp` con exportación a `.txt`.
 - Los ajustes (carpeta, formato, playlist, rango, cookies y tamaño de ventana) se guardan al cerrar y se restauran al abrir.
+- Botón de engranaje en la cabecera que abre la ventana **Ajustes**, con la versión de `yt-dlp` y la opción **Actualizar yt-dlp** desde GitHub con verificación SHA-256 e instalación atómica.
 - Los archivos se guardan con el título como nombre: `<titulo>.<extension>`.
 - Si el archivo ya existe, se guarda como `<titulo> (2).<extension>` sin sobrescribir.
 - Las descargas se preparan en una carpeta temporal y se mueven al destino al completarse.
@@ -54,8 +55,8 @@ En Linux hacen falta las dependencias de desarrollo de X11/Wayland indicadas en 
 ## Releases
 
 ```bash
-git tag v0.4.0
-git push origin v0.4.0
+git tag v0.5.0
+git push origin v0.5.0
 ```
 
 El workflow publica los paquetes de Windows y Linux y `SHA256SUMS` en GitHub Releases.

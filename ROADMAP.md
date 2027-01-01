@@ -27,6 +27,7 @@ Completado:
 - [x] **A4** Rango de playlist (`1-10`, `1,3,5`, vacío = todas).
 - [x] **A8** Cookies desde navegador o archivo `cookies.txt`.
 - [x] **A9** Persistencia de ajustes y tamaño de ventana.
+- [x] **A10** Actualización de `yt-dlp` desde la ventana de Ajustes con verificación SHA-256 y reemplazo atómico.
 - [x] **E1** Eliminados los artifacts `ytdlpgui-*-binary`; solo se publican paquetes completos.
 
 ---
@@ -40,7 +41,6 @@ Completado:
 | P1 | S | Historial de descargas | Al cerrar la app se pierde lo descargado y no se puede reintentar ni abrir el archivo | Guardar historial local con URL, título, carpeta, formato, estado y fecha. Botones para abrir archivo/carpeta y reintentar fallos |
 | P1 | S | Auto-detectar URL de playlist | El usuario tiene que activar manualmente la casilla si pega una lista | Detectar `list=` o `/playlist` y sugerir activar “Descargar completa” con un aviso, sin activarlo a la fuerza |
 | P1 | M | Cola de descargas | Solo se puede descargar una cosa a la vez y hay que esperar | Cola secuencial con estado por elemento, pausar/reanudar, cancelar solo el actual y reintentar fallidos |
-| P1 | M | Actualizar `yt-dlp` desde la app | La versión está fijada en el workflow y se queda obsoleta cuando cambian los sitios | Mostrar versión actual y botón “Actualizar yt-dlp”: descargar release oficial, verificar SHA-256, reemplazar de forma atómica y mostrar fecha de versión |
 | P2 | S | Abrir archivo o carpeta al terminar | El botón “Abrir carpeta” está siempre disponible, pero no hay acceso directo al último archivo descargado | Botón “Abrir archivo” tras completar una descarga individual; “Abrir carpeta” tras playlist |
 | P2 | M | Formatos personalizados | Los presets actuales cubren lo básico, pero no permiten contenedor, códecs, bitrate ni subtítulos | Sección “Avanzado” plegable: formato `-f`, contenedor, calidad de audio, subtítulos, miniatura, metadatos y capítulos |
 | P2 | M | Historial/archivo de descargas para evitar duplicados | La colisión de nombres solo evita sobrescribir, pero no recuerda qué videos ya se descargaron | Usar `--download-archive` por carpeta o global, con opción para desactivarlo |
@@ -107,7 +107,7 @@ Completado:
 
 - [ ] Cola de descargas con pausa, cancelación y reintento.
 - [ ] Historial local con abrir archivo, abrir carpeta y reintentar.
-- [ ] Actualizador de `yt-dlp` con verificación SHA-256.
+- [x] Actualizador de `yt-dlp` con verificación SHA-256.
 - [ ] Archivo de descargas para evitar duplicados.
 - [ ] Plantillas de nombre y subcarpetas para playlists.
 - [ ] Panel avanzado para formatos, subtítulos, metadatos y opciones de red.
