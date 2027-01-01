@@ -630,6 +630,7 @@ where
     })
 }
 
+#[derive(Debug, PartialEq)]
 struct ProgressInfo {
     fraction: f32,
     speed: Option<String>,
