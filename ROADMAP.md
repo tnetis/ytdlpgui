@@ -119,7 +119,7 @@ Completado:
 - [ ] Accesibilidad con `accesskit`.
 - [ ] Localización español/inglés.
 - [ ] Más tests de integración con un `yt-dlp` simulado y pruebas manuales de UI en Windows/Linux.
-- [ ] Revisar artifacts publicados y dejar solo paquetes completos.
+- [x] Revisar artifacts publicados y dejar solo paquetes completos.
 
 ### Fase 4: ampliación opcional
 
