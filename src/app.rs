@@ -85,6 +85,7 @@ pub struct YtDlpApp {
 impl YtDlpApp {
     pub fn new(cc: &eframe::CreationContext<'_>, settings: AppSettings) -> Self {
         configure_style(&cc.egui_ctx);
+        let window_size = settings.window_size();
         let output_dir = settings
             .output_dir
             .clone()
@@ -114,7 +115,7 @@ impl YtDlpApp {
             worker: None,
             cancel: None,
             cancel_requested: false,
-            last_window_size: settings.window_size(),
+            last_window_size: window_size,
         }
     }
 
