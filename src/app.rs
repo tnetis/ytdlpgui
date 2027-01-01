@@ -14,10 +14,12 @@ use std::{
 use egui::{Align, Color32, CornerRadius, Layout, RichText, Stroke, Vec2};
 
 use crate::downloader::{
-    default_output_dir, find_ytdlp, is_valid_url, normalize_path_input, normalize_playlist_range,
-    open_folder, start_download, CookiesSource, DownloadRequest, FormatPreset, WorkerEvent,
+    default_output_dir, find_ytdlp, is_valid_url, managed_ytdlp_path, normalize_path_input,
+    normalize_playlist_range, open_folder, start_download, CookiesSource, DownloadRequest,
+    FormatPreset, WorkerEvent,
 };
 use crate::settings::AppSettings;
+use crate::updater::{self, UpdateEvent};
 
 const BG: Color32 = Color32::from_rgb(15, 17, 21);
 const SURFACE: Color32 = Color32::from_rgb(22, 25, 30);
@@ -80,6 +82,15 @@ pub struct YtDlpApp {
     cancel: Option<Arc<AtomicBool>>,
     cancel_requested: bool,
     last_window_size: Option<[f32; 2]>,
+    settings_open: bool,
+    ytdlp_version: Option<String>,
+    version_checking: bool,
+    updating: bool,
+    update_progress: Option<f32>,
+    update_status: String,
+    update_error: bool,
+    update_rx: Option<Receiver<UpdateEvent>>,
+    update_worker: Option<JoinHandle<()>>,
 }
 
 impl YtDlpApp {
@@ -116,7 +127,146 @@ impl YtDlpApp {
             cancel: None,
             cancel_requested: false,
             last_window_size: window_size,
+            settings_open: false,
+            ytdlp_version: None,
+            version_checking: false,
+            updating: false,
+            update_progress: None,
+            update_status: String::new(),
+            update_error: false,
+            update_rx: None,
+            update_worker: None,
         }
+    }
+
+    fn poll_updates(&mut self) {
+        let mut events = Vec::new();
+        let mut disconnected = false;
+
+        if let Some(receiver) = &self.update_rx {
+            loop {
+                match receiver.try_recv() {
+                    Ok(event) => events.push(event),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        let mut finished = false;
+        for event in events {
+            match event {
+                UpdateEvent::Status(message) => {
+                    self.update_status = message;
+                }
+                UpdateEvent::Progress(fraction) => {
+                    self.update_progress = Some(fraction.clamp(0.0, 1.0));
+                }
+                UpdateEvent::Finished {
+                    success,
+                    changed,
+                    version,
+                    message,
+                } => {
+                    finished = true;
+                    if let Some(version) = version {
+                        self.ytdlp_version = Some(version);
+                    }
+
+                    if self.updating {
+                        self.updating = false;
+                        self.update_progress = None;
+                        self.update_error = !success;
+                        if !message.is_empty() {
+                            self.update_status = message;
+                        }
+                        if success && changed {
+                            self.ytdlp = None;
+                            self.ytdlp = find_ytdlp();
+                        }
+                    } else if self.version_checking {
+                        self.version_checking = false;
+                        if !message.is_empty() {
+                            self.update_error = !success;
+                            self.update_status = message;
+                        }
+                    }
+                }
+            }
+        }
+
+        if disconnected && (self.updating || self.version_checking) && !finished {
+            if self.updating {
+                self.updating = false;
+                self.update_progress = None;
+                self.update_error = true;
+                self.update_status = "El actualizador se interrumpió inesperadamente.".to_owned();
+            } else {
+                self.version_checking = false;
+            }
+            finished = true;
+        }
+
+        if finished {
+            if let Some(worker) = self.update_worker.take() {
+                let _ = worker.join();
+            }
+            self.update_rx = None;
+        }
+    }
+
+    fn start_version_check(&mut self) {
+        if self.version_checking || self.updating || self.update_worker.is_some() {
+            return;
+        }
+        if self.ytdlp.is_none() {
+            self.ytdlp = find_ytdlp();
+        }
+        let program = self.ytdlp.clone();
+        let Some(program) = program else {
+            self.ytdlp_version = None;
+            return;
+        };
+
+        let (sender, receiver) = mpsc::channel();
+        let worker = updater::spawn_version_check(Some(program), sender);
+        self.version_checking = true;
+        self.update_rx = Some(receiver);
+        self.update_worker = Some(worker);
+    }
+
+    fn start_update(&mut self) {
+        if self.updating
+            || self.version_checking
+            || self.phase == Phase::Running
+            || self.update_worker.is_some()
+        {
+            return;
+        }
+
+        let Some(target) = managed_ytdlp_path() else {
+            self.update_error = true;
+            self.update_status =
+                "No se pudo determinar la carpeta de instalación de yt-dlp.".to_owned();
+            return;
+        };
+
+        if self.ytdlp.is_none() {
+            self.ytdlp = find_ytdlp();
+        }
+        let active_program = self.ytdlp.clone();
+        let (sender, receiver) = mpsc::channel();
+        let worker = updater::spawn_update(target, active_program, sender);
+
+        self.updating = true;
+        self.update_progress = None;
+        self.update_status = "Buscando la última versión de yt-dlp...".to_owned();
+        self.update_error = false;
+        self.update_rx = Some(receiver);
+        self.update_worker = Some(worker);
     }
 
     fn save_settings(&self) {
@@ -423,20 +573,31 @@ impl YtDlpApp {
         }
     }
 
-    fn render_header(&self, ui: &mut egui::Ui) {
+    fn render_header(&mut self, ui: &mut egui::Ui) {
+        let mut toggle_settings = false;
         ui.horizontal(|ui| {
             ui.label(RichText::new("ytdlp-gui").font(medium_font(22.0)).color(TEXT));
-            if self.ytdlp.is_none() {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if gear_button(ui).clicked() {
+                    toggle_settings = true;
+                }
+                if self.ytdlp.is_none() {
                     ui.label(
                         RichText::new("yt-dlp no encontrado")
                             .size(12.0)
                             .color(WARN),
                     )
                     .on_hover_text("Coloca yt-dlp junto a la app o instálalo en el PATH.");
-                });
-            }
+                }
+            });
         });
+
+        if toggle_settings {
+            self.settings_open = !self.settings_open;
+            if self.settings_open {
+                self.start_version_check();
+            }
+        }
     }
 
     fn render_form(&mut self, ui: &mut egui::Ui, running: bool) {
@@ -629,7 +790,7 @@ impl YtDlpApp {
                                 self.cancel_requested = true;
                                 self.status = "Cancelando descarga...".to_owned();
                             }
-                        } else if accent_button(ui, "Descargar", true).clicked() {
+                        } else if accent_button(ui, "Descargar", !self.updating).clicked() {
                             self.start_download();
                         }
                     },
@@ -798,11 +959,125 @@ impl YtDlpApp {
                     });
             });
     }
+
+    fn render_settings(&mut self, ctx: &egui::Context) {
+        let mut open = self.settings_open;
+        let download_running = self.phase == Phase::Running;
+        let can_update = !download_running
+            && !self.updating
+            && !self.version_checking
+            && self.update_worker.is_none();
+        let mut request_update = false;
+
+        egui::Window::new(
+            RichText::new("Ajustes")
+                .font(medium_font(16.0))
+                .color(TEXT),
+        )
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(440.0)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.label(RichText::new("yt-dlp").font(medium_font(15.0)).color(TEXT));
+            ui.add_space(4.0);
+
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Versión instalada:").size(13.0).color(MUTED));
+                let version = self.ytdlp_version.as_deref().unwrap_or("Desconocida");
+                ui.label(RichText::new(version).size(13.0).color(TEXT));
+            });
+
+            if self.version_checking && !self.updating {
+                ui.label(RichText::new("Comprobando versión...").size(12.0).color(MUTED));
+            }
+
+            if let Some(target) = managed_ytdlp_path() {
+                ui.label(RichText::new("Copia administrada:").size(12.0).color(MUTED));
+                ui.label(
+                    RichText::new(target.display().to_string())
+                        .size(12.0)
+                        .monospace()
+                        .color(MUTED),
+                );
+            }
+
+            ui.add_space(10.0);
+
+            let button_label = if self.updating {
+                "Actualizando..."
+            } else {
+                "Actualizar yt-dlp"
+            };
+            if accent_button(ui, button_label, can_update).clicked() {
+                request_update = true;
+            }
+
+            if download_running {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Espera a que termine la descarga actual para actualizar.")
+                        .size(12.0)
+                        .color(MUTED),
+                );
+            }
+
+            if self.updating {
+                if let Some(progress) = self.update_progress {
+                    ui.add_space(8.0);
+                    ui.add(
+                        egui::ProgressBar::new(progress.clamp(0.0, 1.0))
+                            .desired_width(ui.available_width())
+                            .desired_height(12.0)
+                            .fill(ACCENT)
+                            .corner_radius(CornerRadius::same(0)),
+                    );
+                }
+                if !self.update_status.is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(&self.update_status).size(13.0).color(TEXT));
+                }
+            } else if !self.update_status.is_empty() {
+                ui.add_space(8.0);
+                let color = if self.update_error { ERROR } else { SUCCESS };
+                ui.label(RichText::new(&self.update_status).size(13.0).color(color));
+            }
+
+            ui.add_space(12.0);
+            ui.separator();
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(
+                    "La actualización descarga la última versión oficial desde GitHub, verifica su SHA-256 y la instala en la copia administrada.",
+                )
+                .size(12.0)
+                .color(MUTED),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("Los ajustes de descarga se guardan automáticamente al cerrar la app.")
+                    .size(12.0)
+                    .color(MUTED),
+            );
+        });
+
+        if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            open = false;
+        }
+        self.settings_open = open;
+
+        if request_update {
+            self.start_update();
+        }
+    }
 }
 
 impl eframe::App for YtDlpApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_events();
+        self.poll_updates();
 
         if let Some(rect) = ctx.input(|input| input.viewport().inner_rect) {
             if rect.width() >= 100.0 && rect.height() >= 100.0 {
@@ -810,7 +1085,7 @@ impl eframe::App for YtDlpApp {
             }
         }
 
-        if self.phase == Phase::Running {
+        if self.phase == Phase::Running || self.updating || self.version_checking {
             ctx.request_repaint_after(Duration::from_millis(80));
         }
 
@@ -833,6 +1108,10 @@ impl eframe::App for YtDlpApp {
                 ui.add_space(SECTION_SPACE);
                 self.render_log(ui, running);
             });
+
+        if self.settings_open {
+            self.render_settings(ctx);
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1110,6 +1389,48 @@ fn byte_index_for_char(text: &str, char_index: usize) -> usize {
         .nth(char_index)
         .map(|(byte_index, _)| byte_index)
         .unwrap_or(text.len())
+}
+
+fn gear_button(ui: &mut egui::Ui) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(CONTROL_HEIGHT), egui::Sense::click());
+
+    if ui.is_rect_visible(rect) {
+        let fill = if response.is_pointer_button_down_on() {
+            Color32::from_rgb(55, 60, 72)
+        } else if response.hovered() {
+            Color32::from_rgb(45, 49, 59)
+        } else {
+            Color32::from_rgb(34, 37, 44)
+        };
+        let border = if response.hovered() {
+            Color32::from_rgb(81, 88, 104)
+        } else {
+            BORDER
+        };
+
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            CornerRadius::same(4),
+            fill,
+            Stroke::new(1.0, border),
+            egui::StrokeKind::Inside,
+        );
+
+        let center = rect.center();
+        for index in 0..8 {
+            let angle = index as f32 * std::f32::consts::TAU / 8.0;
+            let direction = Vec2::new(angle.cos(), angle.sin());
+            painter.line_segment(
+                [center + direction * 5.0, center + direction * 8.2],
+                Stroke::new(2.2, TEXT),
+            );
+        }
+        painter.circle_stroke(center, 4.7, Stroke::new(1.7, TEXT));
+        painter.circle_filled(center, 1.5, TEXT);
+    }
+
+    response.on_hover_text("Ajustes")
 }
 
 fn form_label(ui: &mut egui::Ui, text: &str) {

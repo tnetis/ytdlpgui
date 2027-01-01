@@ -726,7 +726,66 @@ const PROGRAM_NAMES: &[&str] = &["yt-dlp.exe", "yt-dlp"];
 #[cfg(not(windows))]
 const PROGRAM_NAMES: &[&str] = &["yt-dlp"];
 
+#[cfg(windows)]
+pub const YTDLP_FILENAME: &str = "yt-dlp.exe";
+
+#[cfg(not(windows))]
+pub const YTDLP_FILENAME: &str = "yt-dlp";
+
+pub fn managed_ytdlp_path() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            return Some(
+                PathBuf::from(appdata)
+                    .join("ytdlp-gui")
+                    .join("bin")
+                    .join(YTDLP_FILENAME),
+            );
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            return Some(
+                PathBuf::from(home)
+                    .join("Library/Application Support/ytdlp-gui/bin")
+                    .join(YTDLP_FILENAME),
+            );
+        }
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(data_home) = std::env::var_os("XDG_DATA_HOME") {
+            if !data_home.is_empty() {
+                return Some(
+                    PathBuf::from(data_home)
+                        .join("ytdlp-gui/bin")
+                        .join(YTDLP_FILENAME),
+                );
+            }
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return Some(
+                PathBuf::from(home)
+                    .join(".local/share/ytdlp-gui/bin")
+                    .join(YTDLP_FILENAME),
+            );
+        }
+    }
+
+    None
+}
+
 pub fn find_ytdlp() -> Option<PathBuf> {
+    if let Some(managed) = managed_ytdlp_path() {
+        if is_executable_file(&managed) {
+            return Some(managed);
+        }
+    }
+
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             if let Some(found) = find_in_dir(dir) {

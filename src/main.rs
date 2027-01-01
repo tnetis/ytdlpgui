@@ -3,6 +3,7 @@
 mod app;
 mod downloader;
 mod settings;
+mod updater;
 
 use app::YtDlpApp;
 use settings::AppSettings;
