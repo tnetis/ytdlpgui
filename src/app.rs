@@ -87,6 +87,7 @@ impl YtDlpApp {
         configure_style(&cc.egui_ctx);
         let output_dir = settings
             .output_dir
+            .clone()
             .filter(|dir| !dir.trim().is_empty())
             .unwrap_or_else(|| default_output_dir().to_string_lossy().into_owned());
 
