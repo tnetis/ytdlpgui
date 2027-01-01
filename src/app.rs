@@ -58,6 +58,7 @@ struct LogEntry {
 pub struct YtDlpApp {
     url: String,
     format: FormatPreset,
+    playlist_mode: bool,
     output_dir: String,
     ytdlp: Option<PathBuf>,
     phase: Phase,
@@ -78,6 +79,7 @@ impl YtDlpApp {
         Self {
             url: String::new(),
             format: FormatPreset::Best,
+            playlist_mode: false,
             output_dir: default_output_dir().to_string_lossy().into_owned(),
             ytdlp: find_ytdlp(),
             phase: Phase::Idle,
@@ -209,6 +211,7 @@ impl YtDlpApp {
             url,
             output_dir,
             format: self.format,
+            playlist: self.playlist_mode,
         };
 
         self.log.clear();
@@ -220,6 +223,17 @@ impl YtDlpApp {
 
         self.push_log(format!("Carpeta: {}", request.output_dir.display()), false);
         self.push_log(format!("Formato: {}", request.format.label()), false);
+        self.push_log(
+            format!(
+                "Playlist: {}",
+                if request.playlist {
+                    "completa"
+                } else {
+                    "solo un video"
+                }
+            ),
+            false,
+        );
         self.push_log(format!("URL: {}", request.url), false);
         self.push_log(String::new(), false);
 
@@ -353,6 +367,17 @@ impl YtDlpApp {
                         RichText::new("Video y MP3 requieren ffmpeg.")
                             .size(HINT_FONT_SIZE)
                             .color(MUTED),
+                    );
+                });
+
+                ui.horizontal(|ui| {
+                    ui.add_space(LABEL_WIDTH + ui.spacing().item_spacing.x);
+                    let checkbox = egui::Checkbox::new(
+                        &mut self.playlist_mode,
+                        RichText::new("Descargar playlist completa").size(13.0).color(TEXT),
+                    );
+                    ui.add_enabled(!running, checkbox).on_hover_text(
+                        "Si la URL pertenece a una lista, descarga todos sus videos.",
                     );
                 });
 

@@ -67,6 +67,7 @@ pub struct DownloadRequest {
     pub url: String,
     pub output_dir: PathBuf,
     pub format: FormatPreset,
+    pub playlist: bool,
 }
 
 impl DownloadRequest {
@@ -74,16 +75,24 @@ impl DownloadRequest {
         let mut args: Vec<String> = vec![
             "--newline".to_owned(),
             "--progress".to_owned(),
-            "--no-playlist".to_owned(),
-            "--playlist-items".to_owned(),
-            "1".to_owned(),
             "--color".to_owned(),
             "never".to_owned(),
+        ];
+
+        if self.playlist {
+            args.push("--yes-playlist".to_owned());
+        } else {
+            args.push("--no-playlist".to_owned());
+            args.push("--playlist-items".to_owned());
+            args.push("1".to_owned());
+        }
+
+        args.extend([
             "--paths".to_owned(),
             paths_dir.to_string_lossy().into_owned(),
             "--output".to_owned(),
             "%(title)s.%(ext)s".to_owned(),
-        ];
+        ]);
         args.extend(self.format.args().into_iter().map(str::to_owned));
         args.push(self.url.clone());
         args
@@ -810,20 +819,37 @@ mod tests {
     }
 
     #[test]
-    fn limits_playlist_and_uses_staging_path() {
+    fn limits_playlist_by_default_and_uses_staging_path() {
         let request = DownloadRequest {
             program: PathBuf::from("yt-dlp"),
             url: "https://example.com/video".to_owned(),
             output_dir: PathBuf::from("out"),
             format: FormatPreset::Best,
+            playlist: false,
         };
         let args = request.args(Path::new("staging"));
+        assert!(args.iter().any(|arg| arg == "--no-playlist"));
         assert!(args
             .windows(2)
             .any(|pair| pair[0] == "--playlist-items" && pair[1] == "1"));
         assert!(args
             .windows(2)
             .any(|pair| pair[0] == "--paths" && pair[1] == "staging"));
+    }
+
+    #[test]
+    fn playlist_mode_enables_full_playlist() {
+        let request = DownloadRequest {
+            program: PathBuf::from("yt-dlp"),
+            url: "https://example.com/playlist".to_owned(),
+            output_dir: PathBuf::from("out"),
+            format: FormatPreset::Best,
+            playlist: true,
+        };
+        let args = request.args(Path::new("staging"));
+        assert!(args.iter().any(|arg| arg == "--yes-playlist"));
+        assert!(!args.iter().any(|arg| arg == "--no-playlist"));
+        assert!(!args.iter().any(|arg| arg == "--playlist-items"));
     }
 
     #[test]

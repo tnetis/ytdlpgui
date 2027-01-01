@@ -6,7 +6,8 @@ La interfaz usa la fuente **Inter** (Regular y Medium, incrustadas en el binario
 
 ## Controles
 
-- URL del video.
+- URL del video o playlist.
+- Opción **Descargar playlist completa**; si está desactivada solo se descarga un video.
 - Formato: mejor calidad, video hasta 1080p, video hasta 720p, solo audio M4A o solo audio MP3.
 - Carpeta de destino con selector de carpeta y botón para abrirla.
 - Menú contextual en los campos de texto: Cortar, Copiar, Pegar y Seleccionar todo (además de `Ctrl+V`).
@@ -49,8 +50,8 @@ En Linux hacen falta las dependencias de desarrollo de X11/Wayland indicadas en 
 ## Releases
 
 ```bash
-git tag v0.3.5
-git push origin v0.3.5
+git tag v0.3.6
+git push origin v0.3.6
 ```
 
 El workflow publica los paquetes de Windows y Linux y `SHA256SUMS` en GitHub Releases.
