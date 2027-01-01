@@ -961,28 +961,78 @@ impl YtDlpApp {
     }
 
     fn render_settings(&mut self, ctx: &egui::Context) {
-        let mut open = self.settings_open;
         let download_running = self.phase == Phase::Running;
         let can_update = !download_running
             && !self.updating
             && !self.version_checking
             && self.update_worker.is_none();
         let mut request_update = false;
+        let mut close_requested = false;
+        let window_width = 440.0;
 
-        egui::Window::new(
-            RichText::new("Ajustes")
-                .font(medium_font(16.0))
-                .color(TEXT),
-        )
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .default_width(440.0)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            ui.set_width(420.0);
-            ui.label(RichText::new("yt-dlp").font(medium_font(15.0)).color(TEXT));
-            ui.add_space(4.0);
+        egui::Window::new("Ajustes")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(window_width)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .frame(
+                egui::Frame::NONE
+                    .fill(SURFACE)
+                    .stroke(Stroke::new(1.0, BORDER))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(egui::Margin::ZERO)
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 8],
+                        blur: 24,
+                        spread: 0,
+                        color: Color32::from_black_alpha(120),
+                    }),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(window_width);
+
+                egui::Frame::NONE
+                    .fill(Color32::from_rgb(10, 11, 13))
+                    .corner_radius(CornerRadius {
+                        nw: 8,
+                        ne: 8,
+                        sw: 0,
+                        se: 0,
+                    })
+                    .inner_margin(egui::Margin {
+                        left: 12,
+                        right: 0,
+                        top: 0,
+                        bottom: 0,
+                    })
+                    .show(ui, |ui| {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(ui.available_width(), 32.0),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.set_min_height(32.0);
+                                ui.label(RichText::new("Ajustes").size(13.0).color(TEXT));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if window_close_button(ui).clicked() {
+                                        close_requested = true;
+                                    }
+                                });
+                            },
+                        );
+                    });
+
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin {
+                        left: 16,
+                        right: 16,
+                        top: 14,
+                        bottom: 16,
+                    })
+                    .show(ui, |ui| {
+                        ui.set_width(window_width - 32.0);
+                        ui.label(RichText::new("yt-dlp").font(medium_font(15.0)).color(TEXT));
+                        ui.add_space(4.0);
 
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Versión instalada:").size(13.0).color(MUTED));
@@ -1056,17 +1106,17 @@ impl YtDlpApp {
                 .color(MUTED),
             );
             ui.add_space(6.0);
-            ui.label(
-                RichText::new("Los ajustes de descarga se guardan automáticamente al cerrar la app.")
-                    .size(12.0)
-                    .color(MUTED),
-            );
-        });
+                        ui.label(
+                            RichText::new("Los ajustes de descarga se guardan automáticamente al cerrar la app.")
+                                .size(12.0)
+                                .color(MUTED),
+                        );
+                    });
+            });
 
-        if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
-            open = false;
+        if close_requested || ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            self.settings_open = false;
         }
-        self.settings_open = open;
 
         if request_update {
             self.start_update();
@@ -1389,6 +1439,61 @@ fn byte_index_for_char(text: &str, char_index: usize) -> usize {
         .nth(char_index)
         .map(|(byte_index, _)| byte_index)
         .unwrap_or(text.len())
+}
+
+fn window_close_button(ui: &mut egui::Ui) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(42.0, 32.0), egui::Sense::click());
+
+    if ui.is_rect_visible(rect) {
+        let hovered = response.hovered();
+        let fill = if response.is_pointer_button_down_on() {
+            Color32::from_rgb(160, 36, 24)
+        } else if hovered {
+            Color32::from_rgb(196, 43, 28)
+        } else {
+            Color32::TRANSPARENT
+        };
+
+        let painter = ui.painter();
+        if fill != Color32::TRANSPARENT {
+            painter.rect_filled(
+                rect,
+                CornerRadius {
+                    nw: 0,
+                    ne: 8,
+                    sw: 0,
+                    se: 0,
+                },
+                fill,
+            );
+        }
+
+        let color = if hovered {
+            Color32::WHITE
+        } else {
+            Color32::from_rgb(210, 214, 222)
+        };
+        let center = rect.center();
+        let half = 5.0;
+        let stroke = Stroke::new(1.5, color);
+        painter.line_segment(
+            [
+                center + Vec2::new(-half, -half),
+                center + Vec2::new(half, half),
+            ],
+            stroke,
+        );
+        painter.line_segment(
+            [
+                center + Vec2::new(half, -half),
+                center + Vec2::new(-half, half),
+            ],
+            stroke,
+        );
+    }
+
+    response.on_hover_text("Cerrar")
 }
 
 fn gear_button(ui: &mut egui::Ui) -> egui::Response {
